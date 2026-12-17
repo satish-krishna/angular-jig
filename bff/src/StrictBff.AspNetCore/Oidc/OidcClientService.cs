@@ -139,8 +139,26 @@ public sealed class OidcClientService
         using var response = await client.PostAsync(config.TokenEndpoint, new FormUrlEncodedContent(form), ct);
         if (!response.IsSuccessStatusCode)
         {
-            var body = await response.Content.ReadAsStringAsync(ct);
-            throw new InvalidOperationException($"OIDC token exchange failed ({(int)response.StatusCode}): {body}");
+            string? oauthErrorCode = null;
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(
+                    await response.Content.ReadAsStreamAsync(ct),
+                    cancellationToken: ct);
+                if (doc.RootElement.TryGetProperty("error", out var errorProp) && errorProp.ValueKind == JsonValueKind.String)
+                {
+                    oauthErrorCode = errorProp.GetString();
+                }
+            }
+            catch
+            {
+                // Ignore unparseable error payloads; never include raw IdP bodies in exceptions/logs.
+            }
+
+            throw new InvalidOperationException(
+                string.IsNullOrWhiteSpace(oauthErrorCode)
+                    ? $"OIDC token exchange failed with status {(int)response.StatusCode}."
+                    : $"OIDC token exchange failed with status {(int)response.StatusCode} ({oauthErrorCode}).");
         }
 
         var payload = await response.Content.ReadFromJsonAsync<TokenEndpointResponse>(ct)
@@ -250,6 +268,13 @@ public sealed class OidcClientService
 
         var principal = handler.ValidateToken(logoutToken, validationParameters, out var validatedToken);
         var jwt = (JwtSecurityToken)validatedToken;
+
+        // Per OIDC Back-Channel Logout 1.0 §2.4, reject non-logout explicit JWT typ headers.
+        if (!string.IsNullOrEmpty(jwt.Header.Typ)
+            && !string.Equals(jwt.Header.Typ, "logout+jwt", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new SecurityTokenValidationException("Back-channel logout token has invalid 'typ' header.");
+        }
 
         if (jwt.Claims.Any(c => c.Type == "nonce"))
         {

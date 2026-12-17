@@ -1,6 +1,8 @@
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using StrictBff.AspNetCore.Configuration;
 using StrictBff.AspNetCore.Oidc;
+using StrictBff.AspNetCore.Security;
 using Microsoft.Extensions.Options;
 
 namespace StrictBff.AspNetCore.Sessions;
@@ -59,18 +61,7 @@ public sealed partial class SessionLifecycleService(
         if (now - session.LastAccessedAt >= TimeSpan.FromTicks(slidingWindow.Ticks / 5))
         {
             var newSliding = now.Add(slidingWindow);
-            if (newSliding > session.AbsoluteExpiresAt)
-            {
-                newSliding = session.AbsoluteExpiresAt;
-            }
-
-            var updated = session with
-            {
-                LastAccessedAt = now,
-                SlidingExpiresAt = newSliding,
-            };
-
-            await sessionStore.SetAsync(updated, ct);
+            var updated = await sessionStore.TryExtendSlidingAsync(session.SessionKeyHash, now, newSliding, ct);
             return updated;
         }
 
@@ -162,22 +153,12 @@ public sealed partial class SessionLifecycleService(
             return guestSession;
         }
 
-        var now = timeProvider.GetUtcNow();
-        var extendedSliding = now.Add(_options.Guest.SlidingExpiration);
-        if (extendedSliding > guestSession.AbsoluteExpiresAt)
-        {
-            extendedSliding = guestSession.AbsoluteExpiresAt;
-        }
-
-        var updated = guestSession with
-        {
-            HasWritten = true,
-            LastAccessedAt = now,
-            SlidingExpiresAt = extendedSliding,
-        };
-
-        await sessionStore.SetAsync(updated, ct);
-        return updated;
+        var updated = await sessionStore.TryMarkGuestWrittenAsync(
+            guestSession.SessionKeyHash,
+            timeProvider.GetUtcNow(),
+            _options.Guest.SlidingExpiration,
+            ct);
+        return updated ?? guestSession;
     }
 
     public async Task<string?> StartLoginAsync(HttpContext context, string? returnUrl, CancellationToken ct)
@@ -202,15 +183,21 @@ public sealed partial class SessionLifecycleService(
             PreviousGuestId: currentSession?.Kind == SessionKind.Guest ? currentSession.GuestId : null,
             CreatedAt: timeProvider.GetUtcNow());
 
+        var clientKey = BffClientPartitioning.GetClientPartitionKey(context.Connection.RemoteIpAddress);
         var saved = await txStore.TrySaveWithinCapAsync(
             state,
             transaction,
+            clientKey,
             _options.AuthTransactionTtl,
             _options.MaxPendingAuthTransactions,
+            _options.MaxPendingAuthTransactionsPerIp,
             ct);
         if (!saved)
         {
-            logger.LogWarning("Pending auth transaction cap ({Cap}) reached; rejecting new login start.", _options.MaxPendingAuthTransactions);
+            logger.LogWarning(
+                "Pending auth transaction cap reached (global={GlobalCap}, perIp={PerIpCap}); rejecting login start.",
+                _options.MaxPendingAuthTransactions,
+                _options.MaxPendingAuthTransactionsPerIp);
             return null;
         }
 
@@ -373,9 +360,14 @@ public sealed partial class SessionLifecycleService(
             return new TokenAcquisitionResult(false, null, SessionExpired: false);
         }
 
-        var tokens = tokenProtector.Unprotect(session.SessionKeyHash, session.EncryptedTokens);
+        if (!TryUnprotectTokens(session.SessionKeyHash, session.EncryptedTokens, out var tokens))
+        {
+            await ExpireUnreadableSessionAsync(context, session.SessionKeyHash, ct);
+            return new TokenAcquisitionResult(false, null, SessionExpired: true);
+        }
+
         var now = timeProvider.GetUtcNow();
-        if (now < tokens.AccessTokenExpiresAt - _options.RefreshSkew)
+        if (now < tokens!.AccessTokenExpiresAt - _options.RefreshSkew)
         {
             return new TokenAcquisitionResult(true, tokens.AccessToken, SessionExpired: false);
         }
@@ -389,9 +381,14 @@ public sealed partial class SessionLifecycleService(
             return new TokenAcquisitionResult(false, null, SessionExpired: true);
         }
 
-        var latestTokens = tokenProtector.Unprotect(latestSession.SessionKeyHash, latestSession.EncryptedTokens);
+        if (!TryUnprotectTokens(latestSession.SessionKeyHash, latestSession.EncryptedTokens, out var latestTokens))
+        {
+            await ExpireUnreadableSessionAsync(context, latestSession.SessionKeyHash, ct);
+            return new TokenAcquisitionResult(false, null, SessionExpired: true);
+        }
+
         now = timeProvider.GetUtcNow();
-        if (now < latestTokens.AccessTokenExpiresAt - _options.RefreshSkew)
+        if (now < latestTokens!.AccessTokenExpiresAt - _options.RefreshSkew)
         {
             return new TokenAcquisitionResult(true, latestTokens.AccessToken, SessionExpired: false);
         }
@@ -411,12 +408,17 @@ public sealed partial class SessionLifecycleService(
             return new TokenAcquisitionResult(false, null, SessionExpired: true);
         }
 
-        var updatedSession = latestSession with
+        var updated = await sessionStore.TryUpdateTokensAsync(
+            latestSession.SessionKeyHash,
+            tokenProtector.Protect(latestSession.SessionKeyHash, refreshed),
+            timeProvider.GetUtcNow(),
+            ct);
+        if (updated is null)
         {
-            EncryptedTokens = tokenProtector.Protect(latestSession.SessionKeyHash, refreshed),
-            LastAccessedAt = timeProvider.GetUtcNow(),
-        };
-        await sessionStore.SetAsync(updatedSession, ct);
+            cookieService.ClearSessionCookie(context.Response);
+            return new TokenAcquisitionResult(false, null, SessionExpired: true);
+        }
+
         return new TokenAcquisitionResult(true, refreshed.AccessToken, SessionExpired: false);
     }
 
@@ -433,8 +435,8 @@ public sealed partial class SessionLifecycleService(
         string? endSessionUrl = null;
         if (session.Kind == SessionKind.Authenticated && !string.IsNullOrEmpty(session.EncryptedTokens))
         {
-            var tokens = tokenProtector.Unprotect(session.SessionKeyHash, session.EncryptedTokens);
-            if (!string.IsNullOrEmpty(tokens.RefreshToken))
+            if (TryUnprotectTokens(session.SessionKeyHash, session.EncryptedTokens, out var tokens)
+                && !string.IsNullOrEmpty(tokens!.RefreshToken))
             {
                 await oidcClient.RevokeRefreshTokenAsync(tokens.RefreshToken, ct);
             }
@@ -453,7 +455,7 @@ public sealed partial class SessionLifecycleService(
         try
         {
             var result = await oidcClient.ValidateLogoutTokenAsync(logoutToken, ct);
-            if (string.IsNullOrEmpty(result.Subject))
+            if (string.IsNullOrEmpty(result.Subject) && string.IsNullOrEmpty(result.SessionId))
             {
                 return false;
             }
@@ -471,6 +473,27 @@ public sealed partial class SessionLifecycleService(
             logger.LogWarning(ex, "Rejected invalid back-channel logout token.");
             return false;
         }
+    }
+
+    private bool TryUnprotectTokens(string sessionKeyHash, string encryptedTokens, out TokenSet? tokens)
+    {
+        try
+        {
+            tokens = tokenProtector.Unprotect(sessionKeyHash, encryptedTokens);
+            return true;
+        }
+        catch (CryptographicException ex)
+        {
+            logger.LogWarning(ex, "Failed to unprotect stored session tokens (key rotation or restart); expiring session.");
+            tokens = null;
+            return false;
+        }
+    }
+
+    private async Task ExpireUnreadableSessionAsync(HttpContext context, string sessionKeyHash, CancellationToken ct)
+    {
+        await sessionStore.DeleteAsync(sessionKeyHash, ct);
+        cookieService.ClearSessionCookie(context.Response);
     }
 
     /// <summary>
@@ -522,9 +545,14 @@ public sealed partial class SessionLifecycleService(
         return $"{basePath}{separator}error={Uri.EscapeDataString(errorCode)}";
     }
 
-    private static string BuildAbsoluteUri(HttpRequest request, string relativePath)
+    private string BuildAbsoluteUri(HttpRequest request, string relativePath)
     {
         var normalized = relativePath.StartsWith('/') ? relativePath : $"/{relativePath}";
+        if (!string.IsNullOrWhiteSpace(_options.PublicOrigin))
+        {
+            return $"{_options.PublicOrigin.TrimEnd('/')}{normalized}";
+        }
+
         return $"{request.Scheme}://{request.Host}{normalized}";
     }
 }

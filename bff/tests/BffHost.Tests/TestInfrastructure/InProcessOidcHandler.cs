@@ -56,14 +56,22 @@ public sealed class InProcessOidcHandler : HttpMessageHandler
         return code;
     }
 
-    public string CreateBackchannelLogoutToken(string subject, string? sid, bool includeForbiddenNonce = false)
+    public string CreateBackchannelLogoutToken(
+        string? subject,
+        string? sid,
+        bool includeForbiddenNonce = false,
+        string? typ = "logout+jwt")
     {
         var now = DateTime.UtcNow;
         var claims = new List<Claim>
         {
-            new("sub", subject),
             new("jti", Guid.NewGuid().ToString("N")),
         };
+
+        if (!string.IsNullOrEmpty(subject))
+        {
+            claims.Add(new Claim("sub", subject));
+        }
 
         if (!string.IsNullOrEmpty(sid))
         {
@@ -81,7 +89,17 @@ public sealed class InProcessOidcHandler : HttpMessageHandler
             ["http://schemas.openid.net/event/backchannel-logout"] = new Dictionary<string, object>(),
         };
 
-        var token = new JwtSecurityToken(new JwtHeader(_signingCredentials), payload);
+        var header = new JwtHeader(_signingCredentials);
+        if (typ is null)
+        {
+            header.Remove("typ");
+        }
+        else
+        {
+            header["typ"] = typ;
+        }
+
+        var token = new JwtSecurityToken(header, payload);
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 

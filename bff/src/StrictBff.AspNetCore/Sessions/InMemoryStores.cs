@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using StrictBff.AspNetCore.Configuration;
@@ -7,103 +9,236 @@ namespace StrictBff.AspNetCore.Sessions;
 
 public sealed class InMemorySessionStore(TimeProvider timeProvider) : ISessionStore
 {
-    private readonly ConcurrentDictionary<string, BffSession> _sessions = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _idpIndex = new(StringComparer.Ordinal);
-    private readonly object _guestCapGate = new();
-    private readonly object _itemGate = new();
+    private readonly Dictionary<string, BffSession> _sessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _idpIndex = new(StringComparer.Ordinal);
+    private readonly object _sessionGate = new();
+    private int _liveGuestCount;
 
     public Task<BffSession?> GetAsync(string sessionKeyHash, CancellationToken ct)
     {
-        if (!_sessions.TryGetValue(sessionKeyHash, out var session))
+        lock (_sessionGate)
         {
-            return Task.FromResult<BffSession?>(null);
-        }
+            if (!_sessions.TryGetValue(sessionKeyHash, out var session))
+            {
+                return Task.FromResult<BffSession?>(null);
+            }
 
-        var now = timeProvider.GetUtcNow();
-        if (IsExpired(session, now))
-        {
-            _sessions.TryRemove(sessionKeyHash, out _);
-            return Task.FromResult<BffSession?>(null);
-        }
+            if (IsExpired(session, timeProvider.GetUtcNow()))
+            {
+                RemoveSessionLocked(sessionKeyHash, session);
+                return Task.FromResult<BffSession?>(null);
+            }
 
-        return Task.FromResult<BffSession?>(session);
+            return Task.FromResult<BffSession?>(session);
+        }
     }
 
     public Task SetAsync(BffSession session, CancellationToken ct)
     {
-        _sessions[session.SessionKeyHash] = session;
-        return Task.CompletedTask;
+        lock (_sessionGate)
+        {
+            var existed = _sessions.TryGetValue(session.SessionKeyHash, out var previous);
+            if (existed && previous!.Kind == SessionKind.Guest)
+            {
+                _liveGuestCount = Math.Max(0, _liveGuestCount - 1);
+            }
+
+            _sessions[session.SessionKeyHash] = session with { Version = (previous?.Version ?? 0) + 1 };
+            if (session.Kind == SessionKind.Guest)
+            {
+                _liveGuestCount++;
+            }
+
+            return Task.CompletedTask;
+        }
     }
 
     public Task<bool> TryCreateGuestWithinCapAsync(BffSession session, int maxLiveGuestSessions, CancellationToken ct)
     {
-        lock (_guestCapGate)
+        lock (_sessionGate)
         {
-            var now = timeProvider.GetUtcNow();
-            var liveGuests = 0;
-
-            foreach (var kv in _sessions)
+            if (_liveGuestCount >= maxLiveGuestSessions)
             {
-                if (IsExpired(kv.Value, now))
-                {
-                    _sessions.TryRemove(kv.Key, out _);
-                    continue;
-                }
-
-                if (kv.Value.Kind == SessionKind.Guest)
-                {
-                    liveGuests++;
-                }
+                SweepExpiredLocked(timeProvider.GetUtcNow());
             }
 
-            if (liveGuests >= maxLiveGuestSessions)
+            if (_liveGuestCount >= maxLiveGuestSessions)
             {
                 return Task.FromResult(false);
             }
 
-            _sessions[session.SessionKeyHash] = session;
+            if (_sessions.TryGetValue(session.SessionKeyHash, out var existing) && existing.Kind == SessionKind.Guest)
+            {
+                _liveGuestCount = Math.Max(0, _liveGuestCount - 1);
+            }
+
+            _sessions[session.SessionKeyHash] = session with { Version = 1 };
+            _liveGuestCount++;
             return Task.FromResult(true);
         }
     }
 
     public Task DeleteAsync(string sessionKeyHash, CancellationToken ct)
     {
-        if (_sessions.TryRemove(sessionKeyHash, out var removed) && removed.User is not null)
+        lock (_sessionGate)
         {
-            RemoveFromIndex(SubjectKey(removed.User.Subject), sessionKeyHash);
-            if (!string.IsNullOrEmpty(removed.IdpSessionId))
+            if (_sessions.TryGetValue(sessionKeyHash, out var removed))
             {
-                RemoveFromIndex(SubjectSidKey(removed.User.Subject, removed.IdpSessionId), sessionKeyHash);
+                RemoveSessionLocked(sessionKeyHash, removed);
             }
-        }
 
-        return Task.CompletedTask;
+            return Task.CompletedTask;
+        }
     }
 
     public Task IndexIdpSessionAsync(string subject, string? sid, string sessionKeyHash, CancellationToken ct)
     {
-        AddToIndex(SubjectKey(subject), sessionKeyHash);
-        if (!string.IsNullOrEmpty(sid))
+        lock (_sessionGate)
         {
-            AddToIndex(SubjectSidKey(subject, sid), sessionKeyHash);
-        }
+            AddToIndexLocked(SubjectKey(subject), sessionKeyHash);
+            if (!string.IsNullOrEmpty(sid))
+            {
+                AddToIndexLocked(SidOnlyKey(sid), sessionKeyHash);
+                AddToIndexLocked(SubjectSidKey(subject, sid), sessionKeyHash);
+            }
 
-        return Task.CompletedTask;
+            return Task.CompletedTask;
+        }
     }
 
-    public Task<IReadOnlyList<string>> FindByIdpSessionAsync(string subject, string? sid, CancellationToken ct)
+    public Task<IReadOnlyList<string>> FindByIdpSessionAsync(string? subject, string? sid, CancellationToken ct)
     {
-        var key = !string.IsNullOrEmpty(sid) ? SubjectSidKey(subject, sid) : SubjectKey(subject);
-        if (!_idpIndex.TryGetValue(key, out var set))
+        lock (_sessionGate)
         {
-            return Task.FromResult<IReadOnlyList<string>>([]);
-        }
+            string? key = (!string.IsNullOrEmpty(subject), !string.IsNullOrEmpty(sid)) switch
+            {
+                (true, true) => SubjectSidKey(subject!, sid!),
+                (false, true) => SidOnlyKey(sid!),
+                (true, false) => SubjectKey(subject!),
+                _ => null,
+            };
 
-        return Task.FromResult<IReadOnlyList<string>>(set.Keys.ToList());
+            if (key is null || !_idpIndex.TryGetValue(key, out var set))
+            {
+                return Task.FromResult<IReadOnlyList<string>>([]);
+            }
+
+            return Task.FromResult<IReadOnlyList<string>>(set.ToList());
+        }
+    }
+
+    public Task<BffSession?> TryExtendSlidingAsync(
+        string sessionKeyHash,
+        DateTimeOffset now,
+        DateTimeOffset newSlidingExpiresAt,
+        CancellationToken ct)
+    {
+        lock (_sessionGate)
+        {
+            if (!_sessions.TryGetValue(sessionKeyHash, out var session))
+            {
+                return Task.FromResult<BffSession?>(null);
+            }
+
+            if (IsExpired(session, now))
+            {
+                RemoveSessionLocked(sessionKeyHash, session);
+                return Task.FromResult<BffSession?>(null);
+            }
+
+            var capped = newSlidingExpiresAt > session.AbsoluteExpiresAt
+                ? session.AbsoluteExpiresAt
+                : newSlidingExpiresAt;
+
+            var updated = session with
+            {
+                LastAccessedAt = now,
+                SlidingExpiresAt = capped > session.SlidingExpiresAt ? capped : session.SlidingExpiresAt,
+                Version = session.Version + 1,
+            };
+
+            _sessions[sessionKeyHash] = updated;
+            return Task.FromResult<BffSession?>(updated);
+        }
+    }
+
+    public Task<BffSession?> TryMarkGuestWrittenAsync(
+        string sessionKeyHash,
+        DateTimeOffset now,
+        TimeSpan guestWrittenSlidingExpiration,
+        CancellationToken ct)
+    {
+        lock (_sessionGate)
+        {
+            if (!_sessions.TryGetValue(sessionKeyHash, out var session))
+            {
+                return Task.FromResult<BffSession?>(null);
+            }
+
+            if (IsExpired(session, now))
+            {
+                RemoveSessionLocked(sessionKeyHash, session);
+                return Task.FromResult<BffSession?>(null);
+            }
+
+            if (session.Kind != SessionKind.Guest || session.HasWritten)
+            {
+                return Task.FromResult<BffSession?>(session);
+            }
+
+            var extended = now.Add(guestWrittenSlidingExpiration);
+            if (extended > session.AbsoluteExpiresAt)
+            {
+                extended = session.AbsoluteExpiresAt;
+            }
+
+            var updated = session with
+            {
+                HasWritten = true,
+                LastAccessedAt = now,
+                SlidingExpiresAt = extended,
+                Version = session.Version + 1,
+            };
+
+            _sessions[sessionKeyHash] = updated;
+            return Task.FromResult<BffSession?>(updated);
+        }
+    }
+
+    public Task<BffSession?> TryUpdateTokensAsync(
+        string sessionKeyHash,
+        string encryptedTokens,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        lock (_sessionGate)
+        {
+            if (!_sessions.TryGetValue(sessionKeyHash, out var session))
+            {
+                return Task.FromResult<BffSession?>(null);
+            }
+
+            if (IsExpired(session, now))
+            {
+                RemoveSessionLocked(sessionKeyHash, session);
+                return Task.FromResult<BffSession?>(null);
+            }
+
+            var updated = session with
+            {
+                EncryptedTokens = encryptedTokens,
+                LastAccessedAt = now,
+                Version = session.Version + 1,
+            };
+
+            _sessions[sessionKeyHash] = updated;
+            return Task.FromResult<BffSession?>(updated);
+        }
     }
 
     public Task<SessionItemWriteResult> TrySetItemAsync(
         string sessionKeyHash,
+        SessionItemNamespace itemNamespace,
         string key,
         string value,
         SessionItemWriteMode mode,
@@ -112,7 +247,7 @@ public sealed class InMemorySessionStore(TimeProvider timeProvider) : ISessionSt
         DateTimeOffset now,
         CancellationToken ct)
     {
-        lock (_itemGate)
+        lock (_sessionGate)
         {
             if (!_sessions.TryGetValue(sessionKeyHash, out var session))
             {
@@ -121,11 +256,14 @@ public sealed class InMemorySessionStore(TimeProvider timeProvider) : ISessionSt
 
             if (IsExpired(session, now))
             {
-                _sessions.TryRemove(sessionKeyHash, out _);
+                RemoveSessionLocked(sessionKeyHash, session);
                 return Task.FromResult(new SessionItemWriteResult(SessionItemWriteStatus.SessionNotFound, null, "session_required"));
             }
 
-            var existingItems = session.SafeItems;
+            var existingItems = itemNamespace == SessionItemNamespace.ServerOnly
+                ? session.SafeServerItems
+                : session.SafeClientItems;
+
             if (existingItems.TryGetValue(key, out var existing))
             {
                 if (existing.Mode == SessionItemWriteMode.WriteOnce)
@@ -145,7 +283,7 @@ public sealed class InMemorySessionStore(TimeProvider timeProvider) : ISessionSt
                 };
                 updatedDict[key] = updatedEntry;
 
-                _sessions[sessionKeyHash] = ApplyItemWriteToSession(session, updatedDict, guestWrittenSlidingExpiration, now);
+                _sessions[sessionKeyHash] = ApplyItemWriteToSession(session, itemNamespace, updatedDict, guestWrittenSlidingExpiration, now);
                 return Task.FromResult(new SessionItemWriteResult(SessionItemWriteStatus.Updated, updatedEntry));
             }
 
@@ -161,18 +299,19 @@ public sealed class InMemorySessionStore(TimeProvider timeProvider) : ISessionSt
             var createdEntry = new SessionItemEntry(value, mode, now, now);
             nextDict[key] = createdEntry;
 
-            _sessions[sessionKeyHash] = ApplyItemWriteToSession(session, nextDict, guestWrittenSlidingExpiration, now);
+            _sessions[sessionKeyHash] = ApplyItemWriteToSession(session, itemNamespace, nextDict, guestWrittenSlidingExpiration, now);
             return Task.FromResult(new SessionItemWriteResult(SessionItemWriteStatus.Created, createdEntry));
         }
     }
 
     public Task<SessionItemDeleteResult> TryRemoveItemAsync(
         string sessionKeyHash,
+        SessionItemNamespace itemNamespace,
         string key,
         DateTimeOffset now,
         CancellationToken ct)
     {
-        lock (_itemGate)
+        lock (_sessionGate)
         {
             if (!_sessions.TryGetValue(sessionKeyHash, out var session))
             {
@@ -181,11 +320,14 @@ public sealed class InMemorySessionStore(TimeProvider timeProvider) : ISessionSt
 
             if (IsExpired(session, now))
             {
-                _sessions.TryRemove(sessionKeyHash, out _);
+                RemoveSessionLocked(sessionKeyHash, session);
                 return Task.FromResult(new SessionItemDeleteResult(SessionItemDeleteStatus.SessionNotFound, "session_required"));
             }
 
-            var existingItems = session.SafeItems;
+            var existingItems = itemNamespace == SessionItemNamespace.ServerOnly
+                ? session.SafeServerItems
+                : session.SafeClientItems;
+
             if (!existingItems.TryGetValue(key, out var existing))
             {
                 return Task.FromResult(new SessionItemDeleteResult(SessionItemDeleteStatus.NotFound, "session_item_not_found"));
@@ -199,11 +341,9 @@ public sealed class InMemorySessionStore(TimeProvider timeProvider) : ISessionSt
             var nextDict = new Dictionary<string, SessionItemEntry>(existingItems, StringComparer.Ordinal);
             nextDict.Remove(key);
 
-            _sessions[sessionKeyHash] = session with
-            {
-                Items = nextDict,
-                LastAccessedAt = now,
-            };
+            _sessions[sessionKeyHash] = itemNamespace == SessionItemNamespace.ServerOnly
+                ? session with { ServerItems = nextDict, LastAccessedAt = now, Version = session.Version + 1 }
+                : session with { ClientItems = nextDict, LastAccessedAt = now, Version = session.Version + 1 };
 
             return Task.FromResult(new SessionItemDeleteResult(SessionItemDeleteStatus.Deleted));
         }
@@ -211,106 +351,213 @@ public sealed class InMemorySessionStore(TimeProvider timeProvider) : ISessionSt
 
     private static BffSession ApplyItemWriteToSession(
         BffSession session,
+        SessionItemNamespace itemNamespace,
         IReadOnlyDictionary<string, SessionItemEntry> items,
         TimeSpan guestWrittenSlidingExpiration,
         DateTimeOffset now)
     {
-        if (session.Kind == SessionKind.Guest && !session.HasWritten)
+        var updated = itemNamespace == SessionItemNamespace.ServerOnly
+            ? session with { ServerItems = items, LastAccessedAt = now, Version = session.Version + 1 }
+            : session with { ClientItems = items, LastAccessedAt = now, Version = session.Version + 1 };
+
+        if (updated.Kind == SessionKind.Guest && !updated.HasWritten)
         {
             var extendedSliding = now.Add(guestWrittenSlidingExpiration);
-            if (extendedSliding > session.AbsoluteExpiresAt)
+            if (extendedSliding > updated.AbsoluteExpiresAt)
             {
-                extendedSliding = session.AbsoluteExpiresAt;
+                extendedSliding = updated.AbsoluteExpiresAt;
             }
 
-            return session with
+            updated = updated with
             {
-                Items = items,
                 HasWritten = true,
-                LastAccessedAt = now,
                 SlidingExpiresAt = extendedSliding,
             };
         }
 
-        return session with
+        return updated;
+    }
+
+    private void SweepExpiredLocked(DateTimeOffset now)
+    {
+        List<KeyValuePair<string, BffSession>>? expired = null;
+        foreach (var kv in _sessions)
         {
-            Items = items,
-            LastAccessedAt = now,
-        };
+            if (IsExpired(kv.Value, now))
+            {
+                expired ??= [];
+                expired.Add(kv);
+            }
+        }
+
+        if (expired is null)
+        {
+            return;
+        }
+
+        foreach (var kv in expired)
+        {
+            RemoveSessionLocked(kv.Key, kv.Value);
+        }
+    }
+
+    private void RemoveSessionLocked(string sessionKeyHash, BffSession removed)
+    {
+        if (!_sessions.Remove(sessionKeyHash))
+        {
+            return;
+        }
+
+        if (removed.Kind == SessionKind.Guest)
+        {
+            _liveGuestCount = Math.Max(0, _liveGuestCount - 1);
+        }
+
+        if (removed.User is not null)
+        {
+            RemoveFromIndexLocked(SubjectKey(removed.User.Subject), sessionKeyHash);
+            if (!string.IsNullOrEmpty(removed.IdpSessionId))
+            {
+                RemoveFromIndexLocked(SidOnlyKey(removed.IdpSessionId), sessionKeyHash);
+                RemoveFromIndexLocked(SubjectSidKey(removed.User.Subject, removed.IdpSessionId), sessionKeyHash);
+            }
+        }
+        else if (!string.IsNullOrEmpty(removed.IdpSessionId))
+        {
+            RemoveFromIndexLocked(SidOnlyKey(removed.IdpSessionId), sessionKeyHash);
+        }
     }
 
     private static bool IsExpired(BffSession session, DateTimeOffset now) =>
         now >= session.SlidingExpiresAt || now >= session.AbsoluteExpiresAt;
 
-    private void AddToIndex(string key, string sessionKeyHash)
+    private void AddToIndexLocked(string key, string sessionKeyHash)
     {
-        var set = _idpIndex.GetOrAdd(key, _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal));
-        set[sessionKeyHash] = 0;
+        if (!_idpIndex.TryGetValue(key, out var set))
+        {
+            set = new HashSet<string>(StringComparer.Ordinal);
+            _idpIndex[key] = set;
+        }
+
+        set.Add(sessionKeyHash);
     }
 
-    private void RemoveFromIndex(string key, string sessionKeyHash)
+    private void RemoveFromIndexLocked(string key, string sessionKeyHash)
     {
         if (_idpIndex.TryGetValue(key, out var set))
         {
-            set.TryRemove(sessionKeyHash, out _);
+            set.Remove(sessionKeyHash);
+            if (set.Count == 0)
+            {
+                _idpIndex.Remove(key);
+            }
         }
     }
 
     private static string SubjectKey(string subject) => $"sub:{subject}";
+    private static string SidOnlyKey(string sid) => $"sid:{sid}";
     private static string SubjectSidKey(string subject, string sid) => $"sub:{subject}:sid:{sid}";
 }
 
 public sealed class InMemoryAuthTransactionStore(TimeProvider timeProvider) : IAuthTransactionStore
 {
-    private readonly ConcurrentDictionary<string, (AuthTransaction Tx, DateTimeOffset ExpiresAt)> _store = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (AuthTransaction Tx, string ClientKey, DateTimeOffset ExpiresAt)> _store = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _perClientCount = new(StringComparer.Ordinal);
     private readonly object _capGate = new();
+    private int _ops;
 
     public Task<bool> TrySaveWithinCapAsync(
         string state,
         AuthTransaction transaction,
+        string clientPartitionKey,
         TimeSpan ttl,
         int maxPendingTransactions,
+        int maxPendingPerClient,
         CancellationToken ct)
     {
         lock (_capGate)
         {
             var now = timeProvider.GetUtcNow();
-            var live = 0;
-            foreach (var kv in _store)
+            var currentForClient = _perClientCount.GetValueOrDefault(clientPartitionKey);
+
+            if (_store.Count >= maxPendingTransactions
+                || currentForClient >= maxPendingPerClient
+                || (++_ops % 256 == 0))
             {
-                if (now >= kv.Value.ExpiresAt)
-                {
-                    _store.TryRemove(kv.Key, out _);
-                }
-                else
-                {
-                    live++;
-                }
+                SweepExpiredLocked(now);
+                currentForClient = _perClientCount.GetValueOrDefault(clientPartitionKey);
             }
 
-            if (live >= maxPendingTransactions)
+            if (_store.Count >= maxPendingTransactions || currentForClient >= maxPendingPerClient)
             {
                 return Task.FromResult(false);
             }
 
-            _store[state] = (transaction, now.Add(ttl));
+            _store[state] = (transaction, clientPartitionKey, now.Add(ttl));
+            _perClientCount[clientPartitionKey] = currentForClient + 1;
             return Task.FromResult(true);
         }
     }
 
     public Task<AuthTransaction?> ConsumeAsync(string state, CancellationToken ct)
     {
-        if (!_store.TryRemove(state, out var entry))
+        lock (_capGate)
         {
-            return Task.FromResult<AuthTransaction?>(null);
+            if (!_store.Remove(state, out var entry))
+            {
+                return Task.FromResult<AuthTransaction?>(null);
+            }
+
+            DecrementClientCountLocked(entry.ClientKey);
+
+            if (timeProvider.GetUtcNow() >= entry.ExpiresAt)
+            {
+                return Task.FromResult<AuthTransaction?>(null);
+            }
+
+            return Task.FromResult<AuthTransaction?>(entry.Tx);
+        }
+    }
+
+    private void SweepExpiredLocked(DateTimeOffset now)
+    {
+        List<KeyValuePair<string, (AuthTransaction Tx, string ClientKey, DateTimeOffset ExpiresAt)>>? expired = null;
+        foreach (var kv in _store)
+        {
+            if (now >= kv.Value.ExpiresAt)
+            {
+                expired ??= [];
+                expired.Add(kv);
+            }
         }
 
-        if (timeProvider.GetUtcNow() >= entry.ExpiresAt)
+        if (expired is null)
         {
-            return Task.FromResult<AuthTransaction?>(null);
+            return;
         }
 
-        return Task.FromResult<AuthTransaction?>(entry.Tx);
+        foreach (var kv in expired)
+        {
+            _store.Remove(kv.Key);
+            DecrementClientCountLocked(kv.Value.ClientKey);
+        }
+    }
+
+    private void DecrementClientCountLocked(string clientKey)
+    {
+        if (!_perClientCount.TryGetValue(clientKey, out var count))
+        {
+            return;
+        }
+
+        if (count <= 1)
+        {
+            _perClientCount.Remove(clientKey);
+        }
+        else
+        {
+            _perClientCount[clientKey] = count - 1;
+        }
     }
 }
 
@@ -343,13 +590,21 @@ public sealed class InMemoryJtiReplayCache(TimeProvider timeProvider) : IJtiRepl
     }
 }
 
+/// <summary>
+/// Fixed-size striped semaphore pool preventing unbounded memory growth across long-lived processes.
+/// </summary>
 public sealed class KeyedSemaphoreSessionRefreshLock : ISessionRefreshLock
 {
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.Ordinal);
+    private const int StripeCount = 512;
+    private readonly SemaphoreSlim[] _stripes = Enumerable.Range(0, StripeCount)
+        .Select(_ => new SemaphoreSlim(1, 1))
+        .ToArray();
 
     public async Task<IAsyncDisposable> AcquireAsync(string sessionKeyHash, CancellationToken ct)
     {
-        var semaphore = _locks.GetOrAdd(sessionKeyHash, _ => new SemaphoreSlim(1, 1));
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(sessionKeyHash));
+        var index = (int)(BitConverter.ToUInt32(hashBytes, 0) % StripeCount);
+        var semaphore = _stripes[index];
         await semaphore.WaitAsync(ct);
         return new Releaser(semaphore);
     }

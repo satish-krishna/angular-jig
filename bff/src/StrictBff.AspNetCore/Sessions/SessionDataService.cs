@@ -12,7 +12,7 @@ public sealed partial class SessionDataService(
 {
     private readonly BffOptions _options = options.Value;
 
-    public async Task<SessionItemWriteResult> SetAsync(
+    public async Task<SessionItemWriteResult> SetServerItemAsync(
         HttpContext context,
         string key,
         string value,
@@ -34,20 +34,16 @@ public sealed partial class SessionDataService(
             return new SessionItemWriteResult(SessionItemWriteStatus.InvalidInput, null, "invalid_session_item_value");
         }
 
-        var effectiveMode = mode ?? _options.SessionData.DefaultWriteMode;
-        if (!_options.SessionData.AllowModeOverridePerKey && mode.HasValue && mode.Value != _options.SessionData.DefaultWriteMode)
-        {
-            return new SessionItemWriteResult(SessionItemWriteStatus.ModeNotAllowed, null, "session_item_mode_not_allowed");
-        }
-
         var session = await lifecycle.GetCurrentSessionAsync(context, extendSliding: true, ct);
         if (session is null)
         {
             return new SessionItemWriteResult(SessionItemWriteStatus.SessionNotFound, null, "session_required");
         }
 
+        var effectiveMode = mode ?? _options.SessionData.ServerDefaultWriteMode;
         return await sessionStore.TrySetItemAsync(
             session.SessionKeyHash,
+            SessionItemNamespace.ServerOnly,
             key,
             value,
             effectiveMode,
@@ -57,7 +53,7 @@ public sealed partial class SessionDataService(
             ct);
     }
 
-    public async Task<SessionItemEntry?> GetAsync(
+    public async Task<SessionItemEntry?> GetServerItemAsync(
         HttpContext context,
         string key,
         CancellationToken ct = default)
@@ -73,19 +69,19 @@ public sealed partial class SessionDataService(
             return null;
         }
 
-        return session.SafeItems.TryGetValue(key, out var entry) ? entry : null;
+        return session.SafeServerItems.TryGetValue(key, out var entry) ? entry : null;
     }
 
-    public async Task<string?> GetValueAsync(
+    public async Task<string?> GetServerValueAsync(
         HttpContext context,
         string key,
         CancellationToken ct = default)
     {
-        var entry = await GetAsync(context, key, ct);
+        var entry = await GetServerItemAsync(context, key, ct);
         return entry?.Value;
     }
 
-    public async Task<IReadOnlyDictionary<string, SessionItemEntry>?> GetAllAsync(
+    public async Task<IReadOnlyDictionary<string, SessionItemEntry>?> GetAllServerItemsAsync(
         HttpContext context,
         CancellationToken ct = default)
     {
@@ -95,10 +91,10 @@ public sealed partial class SessionDataService(
         }
 
         var session = await lifecycle.GetCurrentSessionAsync(context, extendSliding: true, ct);
-        return session?.SafeItems;
+        return session?.SafeServerItems;
     }
 
-    public async Task<SessionItemDeleteResult> RemoveAsync(
+    public async Task<SessionItemDeleteResult> RemoveServerItemAsync(
         HttpContext context,
         string key,
         CancellationToken ct = default)
@@ -121,35 +117,136 @@ public sealed partial class SessionDataService(
 
         return await sessionStore.TryRemoveItemAsync(
             session.SessionKeyHash,
+            SessionItemNamespace.ServerOnly,
             key,
             timeProvider.GetUtcNow(),
             ct);
     }
 
-    public static bool TryParseWriteMode(string? raw, out SessionItemWriteMode? parsed)
+    public async Task<SessionItemWriteResult> SetClientItemAsync(
+        HttpContext context,
+        string key,
+        string value,
+        CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(raw))
+        if (!_options.SessionData.Enabled)
         {
-            parsed = null;
+            return new SessionItemWriteResult(SessionItemWriteStatus.Disabled, null, "session_data_disabled");
+        }
+
+        if (!IsValidKey(key, _options.SessionData.MaxKeyLength))
+        {
+            return new SessionItemWriteResult(SessionItemWriteStatus.InvalidInput, null, "invalid_session_item_key");
+        }
+
+        if (value is null || value.Length > _options.SessionData.MaxValueLength)
+        {
+            return new SessionItemWriteResult(SessionItemWriteStatus.InvalidInput, null, "invalid_session_item_value");
+        }
+
+        if (!TryResolveClientKeyMode(key, out var configuredMode))
+        {
+            return new SessionItemWriteResult(SessionItemWriteStatus.KeyNotAllowed, null, "session_item_key_not_allowed");
+        }
+
+        var session = await lifecycle.GetCurrentSessionAsync(context, extendSliding: true, ct);
+        if (session is null)
+        {
+            return new SessionItemWriteResult(SessionItemWriteStatus.SessionNotFound, null, "session_required");
+        }
+
+        return await sessionStore.TrySetItemAsync(
+            session.SessionKeyHash,
+            SessionItemNamespace.Client,
+            key,
+            value,
+            configuredMode,
+            _options.SessionData.MaxKeysPerSession,
+            _options.Guest.SlidingExpiration,
+            timeProvider.GetUtcNow(),
+            ct);
+    }
+
+    public async Task<SessionItemEntry?> GetClientItemAsync(
+        HttpContext context,
+        string key,
+        CancellationToken ct = default)
+    {
+        if (!_options.SessionData.Enabled || !IsValidKey(key, _options.SessionData.MaxKeyLength))
+        {
+            return null;
+        }
+
+        var session = await lifecycle.GetCurrentSessionAsync(context, extendSliding: true, ct);
+        if (session is null)
+        {
+            return null;
+        }
+
+        return session.SafeClientItems.TryGetValue(key, out var entry) ? entry : null;
+    }
+
+    public async Task<IReadOnlyDictionary<string, SessionItemEntry>?> GetAllClientItemsAsync(
+        HttpContext context,
+        CancellationToken ct = default)
+    {
+        if (!_options.SessionData.Enabled)
+        {
+            return null;
+        }
+
+        var session = await lifecycle.GetCurrentSessionAsync(context, extendSliding: true, ct);
+        return session?.SafeClientItems;
+    }
+
+    public async Task<SessionItemDeleteResult> RemoveClientItemAsync(
+        HttpContext context,
+        string key,
+        CancellationToken ct = default)
+    {
+        if (!_options.SessionData.Enabled)
+        {
+            return new SessionItemDeleteResult(SessionItemDeleteStatus.Disabled, "session_data_disabled");
+        }
+
+        if (!IsValidKey(key, _options.SessionData.MaxKeyLength))
+        {
+            return new SessionItemDeleteResult(SessionItemDeleteStatus.InvalidInput, "invalid_session_item_key");
+        }
+
+        if (!TryResolveClientKeyMode(key, out _))
+        {
+            return new SessionItemDeleteResult(SessionItemDeleteStatus.KeyNotAllowed, "session_item_key_not_allowed");
+        }
+
+        var session = await lifecycle.GetCurrentSessionAsync(context, extendSliding: true, ct);
+        if (session is null)
+        {
+            return new SessionItemDeleteResult(SessionItemDeleteStatus.SessionNotFound, "session_required");
+        }
+
+        return await sessionStore.TryRemoveItemAsync(
+            session.SessionKeyHash,
+            SessionItemNamespace.Client,
+            key,
+            timeProvider.GetUtcNow(),
+            ct);
+    }
+
+    private bool TryResolveClientKeyMode(string key, out SessionItemWriteMode mode)
+    {
+        if (_options.SessionData.ClientAllowedKeys.TryGetValue(key, out mode))
+        {
             return true;
         }
 
-        if (string.Equals(raw, "writeOnce", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(raw, "write_once", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(raw, "once", StringComparison.OrdinalIgnoreCase))
+        if (_options.SessionData.AllowUnlistedClientKeys)
         {
-            parsed = SessionItemWriteMode.WriteOnce;
+            mode = _options.SessionData.ClientDefaultWriteMode;
             return true;
         }
 
-        if (string.Equals(raw, "mutable", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(raw, "multiple", StringComparison.OrdinalIgnoreCase))
-        {
-            parsed = SessionItemWriteMode.Mutable;
-            return true;
-        }
-
-        parsed = null;
+        mode = SessionItemWriteMode.WriteOnce;
         return false;
     }
 

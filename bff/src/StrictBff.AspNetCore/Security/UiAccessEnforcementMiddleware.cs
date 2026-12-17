@@ -1,5 +1,6 @@
 using StrictBff.AspNetCore.Configuration;
 using Microsoft.Extensions.Options;
+using Yarp.ReverseProxy.Model;
 
 namespace StrictBff.AspNetCore.Security;
 
@@ -25,8 +26,10 @@ public sealed class UiAccessEnforcementMiddleware(
 
     public async Task InvokeAsync(HttpContext context)
     {
-        var metadata = context.GetEndpoint()?.Metadata.GetMetadata<BffEndpointAccessMetadata>();
-        var policy = ResolvePolicy(context.Request.Path, metadata);
+        var endpoint = context.GetEndpoint();
+        var metadata = endpoint?.Metadata.GetMetadata<BffEndpointAccessMetadata>();
+        var yarpRoute = endpoint?.Metadata.GetMetadata<RouteModel>();
+        var policy = ResolvePolicy(context.Request.Path, metadata, yarpRoute);
 
         var failure = policy switch
         {
@@ -50,11 +53,20 @@ public sealed class UiAccessEnforcementMiddleware(
         await next(context);
     }
 
-    private static UiAccessPolicy ResolvePolicy(PathString path, BffEndpointAccessMetadata? metadata)
+    private static UiAccessPolicy ResolvePolicy(
+        PathString path,
+        BffEndpointAccessMetadata? metadata,
+        RouteModel? yarpRoute)
     {
         if (metadata is not null)
         {
             return metadata.Policy;
+        }
+
+        // Enforce UI-only CSRF + Fetch Metadata on EVERY YARP downstream-api route regardless of path prefix (e.g. /graphql).
+        if (string.Equals(yarpRoute?.Config.ClusterId, "downstream-api", StringComparison.Ordinal))
+        {
+            return UiAccessPolicy.UiXhr;
         }
 
         if (path.StartsWithSegments("/bff", StringComparison.OrdinalIgnoreCase)
@@ -113,7 +125,9 @@ public sealed class UiAccessEnforcementMiddleware(
 
         // 3. Exact Origin check: required on unsafe methods, and validated whenever present on GET/HEAD.
         var origin = request.Headers.Origin.ToString();
-        var expectedOrigin = $"{request.Scheme}://{request.Host}";
+        var expectedOrigin = !string.IsNullOrWhiteSpace(_options.PublicOrigin)
+            ? _options.PublicOrigin.TrimEnd('/')
+            : $"{request.Scheme}://{request.Host}";
         if (MutatingMethods.Contains(request.Method))
         {
             if (string.IsNullOrEmpty(origin)

@@ -1,16 +1,24 @@
-using StrictBff.AspNetCore.Sessions;
+using System.Diagnostics;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Options;
+using StrictBff.AspNetCore.Configuration;
+using StrictBff.AspNetCore.Sessions;
 
 namespace StrictBff.AspNetCore.Security;
 
 /// <summary>
-/// Runs before routing so the UI guard and YARP always evaluate the exact same normalized path,
-/// rejects duplicate __Host- BFF cookies, and prevents /bff/callback query strings from leaking into logs.
+/// Runs before routing so the UI guard and YARP always evaluate the exact same normalized path
+/// across /bff, /api, and any configured ApiRoutes prefixes, rejects duplicate __Host- BFF cookies,
+/// and scrubs /bff/callback query strings from distributed tracing spans.
 /// </summary>
 public sealed class PathNormalizationAndCookieHygieneMiddleware(
     RequestDelegate next,
-    BffCookieService cookieService)
+    BffCookieService cookieService,
+    IOptions<BffOptions> options)
 {
+    private readonly string[] _protectedPrefixes = BuildProtectedPrefixes(options.Value);
+    private readonly string _callbackPath = options.Value.Oidc.CallbackPath;
+
     public async Task InvokeAsync(HttpContext context)
     {
         var rawTarget = context.Features.Get<IHttpRequestFeature>()?.RawTarget;
@@ -21,6 +29,14 @@ public sealed class PathNormalizationAndCookieHygieneMiddleware(
 
         var queryIndex = rawTarget.IndexOf('?');
         var rawPath = queryIndex >= 0 ? rawTarget[..queryIndex] : rawTarget;
+
+        // Scrub OAuth callback query strings (code/state) from active telemetry spans.
+        if (string.Equals(rawPath, _callbackPath, StringComparison.OrdinalIgnoreCase)
+            && Activity.Current is { } activity)
+        {
+            activity.SetTag("url.query", null);
+            activity.SetTag("http.target", rawPath);
+        }
 
         if (IsProtectedPrefix(rawPath) && HasAmbiguousPathEncoding(rawPath))
         {
@@ -41,9 +57,40 @@ public sealed class PathNormalizationAndCookieHygieneMiddleware(
         await next(context);
     }
 
-    private static bool IsProtectedPrefix(string rawPath) =>
-        rawPath.StartsWith("/bff", StringComparison.OrdinalIgnoreCase)
-        || rawPath.StartsWith("/api", StringComparison.OrdinalIgnoreCase);
+    private bool IsProtectedPrefix(string rawPath)
+    {
+        foreach (var prefix in _protectedPrefixes)
+        {
+            if (rawPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string[] BuildProtectedPrefixes(BffOptions options)
+    {
+        var prefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "/bff", "/api" };
+        foreach (var route in options.ApiRoutes)
+        {
+            if (string.IsNullOrWhiteSpace(route.Path))
+            {
+                continue;
+            }
+
+            var templateIdx = route.Path.IndexOf('{');
+            var staticPrefix = templateIdx >= 0 ? route.Path[..templateIdx] : route.Path;
+            staticPrefix = staticPrefix.TrimEnd('/');
+            if (staticPrefix.StartsWith('/') && staticPrefix.Length > 1)
+            {
+                prefixes.Add(staticPrefix);
+            }
+        }
+
+        return prefixes.ToArray();
+    }
 
     public static bool HasAmbiguousPathEncoding(string rawPath)
     {
