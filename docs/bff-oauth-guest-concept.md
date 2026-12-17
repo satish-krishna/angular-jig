@@ -6,6 +6,8 @@ A single-origin **Backend-for-Frontend (BFF)** (ASP.NET Core `.NET 10` + YARP) s
 
 Both **authenticated users** (interactive Authorization Code + PKCE) and **guest users** (**lazy** or **eager** session creation) share one server-side session model without weakening cookie security or exposing BFF JSON endpoints to cross-origin callers.
 
+**Built for drop-in reuse.** Rather than asking every application team to copy-paste security-critical OAuth, cookie, CSP-nonce, and reverse-proxy plumbing, the architecture is packaged as two drop-in libraries — **`StrictBff.AspNetCore`** (`.NET 10` NuGet package) and **`@angular-jig/bff-auth`** (Angular library). Consuming apps wire both sides in a few lines, keep using standard Angular `HttpClient`, and inherit every security invariant and CI guardrail by default.
+
 **Scope of the guarantee.** This design removes token theft and cross-site request forgery as attack classes. It does not remove XSS: script running in the SPA origin can still issue same-origin requests that pass every guard for as long as the tab is open. XSS is contained by the SPA hardening pillar below, not by the cookie or header checks.
 
 ---
@@ -15,7 +17,7 @@ Both **authenticated users** (interactive Authorization Code + PKCE) and **guest
 | # | Change | Reason |
 | --- | --- | --- |
 | 1 | Logout no longer uses `id_token_hint` | It put the `id_token` in a browser URL, contradicting the zero-token claim |
-| 2 | XSS claim narrowed; SPA-wide CSP, Trusted Types and script control added | Sec-Fetch and `X-CSRF` do nothing against same-origin script |
+| 2 | XSS claim narrowed; per-request CSP nonces (`ngCspNonce`) shipped, Trusted Types & SRI tracked | Sec-Fetch and `X-CSRF` do nothing against same-origin script |
 | 3 | "Bot-safe" removed from eager guest mode; limits and caps defined | Headless browsers run the boot initializer |
 | 4 | `GET /bff/login` transactions get a TTL and a cap | It allocates a store record per hit |
 | 5 | YARP strips `Set-Cookie` from downstream responses; path normalization rule added | A downstream API could plant the session cookie; guard and proxy could disagree on the path |
@@ -28,6 +30,7 @@ Both **authenticated users** (interactive Authorization Code + PKCE) and **guest
 | 12 | Back-channel logout validation spelled out | Unauthenticated internet-facing endpoint |
 | 13 | Token endpoint client authentication and `id_token` validation stated | Previously implicit |
 | 14 | Smaller fixes: `returnUrl` rules, log scrubbing, `Origin` rule, HSTS, per-transaction cookie name, cookie parsing | See Hardening Details |
+| 15 | Packaged as `StrictBff.AspNetCore` + `@angular-jig/bff-auth` with path-filtered Keycloak E2E CI | Makes adopting the hardened pattern trivial across apps and proves the real cross-site flow on every package change |
 
 ---
 
@@ -35,13 +38,13 @@ Both **authenticated users** (interactive Authorization Code + PKCE) and **guest
 
 ```mermaid
 flowchart LR
-    subgraph Browser["Browser (Angular SPA)"]
-        SPA["Angular SPA - Zero tokens in JS or storage"]
+    subgraph Browser["Browser (Angular SPA + @angular-jig/bff-auth)"]
+        SPA["Angular SPA - Standard HttpClient, zero tokens in JS or storage"]
         Jar["Cookie Jar - __Host-bff_session Strict HttpOnly"]
     end
 
-    subgraph BFF["BFF Host (Single HTTPS Origin)"]
-        Guard["UI Guard - Sec-Fetch, X-CSRF, Origin, Rate Limits"]
+    subgraph BFF["BFF Host (StrictBff.AspNetCore on .NET 10 + YARP)"]
+        Guard["UI Guard - Path Norm, Nonced CSP, Sec-Fetch, X-CSRF, Origin, Rate Limits"]
         Auth["Auth Endpoints - /bff/*"]
         Proxy["YARP Proxy - /api/* and /hubs/*"]
         Store[("Session Store - Hashed keys, Encrypted Tokens, Guest Data")]
@@ -113,11 +116,78 @@ Trampoline rules:
 
 4. **UI-only endpoint enforcement.** Every route falls into exactly one row of the Endpoint Guard Matrix below. CORS is disabled. Requests missing Fetch Metadata headers fail closed. New route types need a new row in the matrix before they ship.
 
-5. **SPA hardening against XSS.** The SPA is served with `Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'` (styles via Angular's CSP nonce support). Third-party scripts are self-hosted or pinned with SRI, and each one is treated as having full session-riding ability.
+5. **SPA hardening against XSS (verified with per-request CSP nonces).** The BFF stamps a fresh 128-bit cryptographic nonce per request onto `index.html` (`<app-root ngCspNonce="...">`) and emits `Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-...'; script-src-attr 'none'; style-src-elem 'self' 'nonce-...'; style-src-attr 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` — zero `'unsafe-eval'`, zero inline scripts or event handlers, and zero un-nonced `<style>` blocks (with `style-src-attr` explicitly scoped for UI-library CSS-variable attributes). Trusted Types (`require-trusted-types-for 'script'`) and third-party SRI audits are tracked as production follow-up items.
 
 6. **Proxy hygiene in both directions.** Inbound, YARP strips `Cookie`, `Authorization`, `X-Bff-*`, `X-Guest-*` and client-supplied `Forwarded` / `X-Forwarded-*` headers before attaching credentials. Outbound, it strips `Set-Cookie` from every downstream response. The guard and YARP evaluate the same normalized path; requests with encoded slashes, backslashes, dot segments or double slashes are rejected before routing.
 
 7. **Least-privilege downstream tokens.** Each YARP cluster receives a token whose audience is that API only, obtained through token exchange (RFC 8693) or resource-scoped access tokens. Tokens are attached only to allowlisted clusters. If the IdP cannot issue per-audience tokens, this is recorded as an accepted risk and every API must validate `aud`.
+
+---
+
+## Drop-In Library Packaging (Why Adoption Is Easy)
+
+Security architectures fail in practice when every team has to re-implement middleware ordering, cookie flags, CSRF headers, PKCE state machines, YARP header stripping, and CSP nonce injection by hand. Packaging the entire design into two thin, opinionated libraries makes adopting the hardened model a **5-minute integration** and keeps the security invariants in one audited place:
+
+```mermaid
+flowchart TB
+    subgraph Packages["Reusable Drop-In Libraries"]
+        NetLib["StrictBff.AspNetCore (.NET 10 NuGet)"]
+        NgLib["@angular-jig/bff-auth (Angular Library)"]
+    end
+
+    subgraph Consumer["Any Consuming App (Minimal Host Wiring)"]
+        Host["Thin ASP.NET Core Host - AddStrictBff + UseStrictBff + MapStrictBff"]
+        App["Angular App - provideBffAuth + Standard HttpClient + Route Guards"]
+    end
+
+    NetLib -->|"NuGet / Project Reference"| Host
+    NgLib -->|"Workspace / npm Package"| App
+    Host <-->|"Same-Origin Strict Cookie + X-CSRF"| App
+```
+
+### 1. Backend: `StrictBff.AspNetCore` (`.NET 10` NuGet Package)
+
+A consuming ASP.NET Core host wires the entire BFF — middleware ordering, path normalization, per-request CSP nonces, `/bff/*` endpoints, signed Guest JWTs, rate limits, YARP bidirectional hygiene, and SPA fallback — in **three calls**:
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services
+    .AddStrictBff(builder.Configuration.GetSection(BffOptions.SectionName))
+    // Optional production swaps (defaults to single-node in-memory stores):
+    // .AddSessionStore<RedisSessionStore>()
+    // .AddAuthTransactionStore<RedisAuthTransactionStore>()
+    // .AddRefreshLock<RedisSessionRefreshLock>()
+    // .AddJtiReplayCache<RedisJtiReplayCache>()
+    .AddGuestUpgradeHandler<MyDomainGuestUpgradeHandler>();
+
+var app = builder.Build();
+app.UseStrictBff();
+app.MapStrictBff();
+app.Run();
+```
+
+Downstream API routes (`Bff:ApiRoutes`), `SignInErrorPath`, `PostLogoutRedirectPath`, `SpaRootElementTag`, OIDC authority/client settings, and guest policies are all configuration-driven.
+
+### 2. Frontend: `@angular-jig/bff-auth` (Angular Library)
+
+Consuming Angular apps keep using standard **`HttpClient`** with relative URLs (`/api/...`) and add **one provider** in `app.config.ts`:
+
+```ts
+export const appConfig: ApplicationConfig = {
+  providers: [
+    provideRouter(routes),
+    provideBffAuth({
+      signInRoute: '/sign-in',
+      protectedPrefixes: ['/bff', '/api'],
+    }),
+  ],
+};
+```
+
+- **`bffHttpInterceptor`** automatically attaches `withCredentials: true` and `X-CSRF: 1` (including on `GET`) for matching prefixes, never touches `Authorization` headers, and refreshes session state on unexpected `401`s.
+- **`AuthSessionService`** bootstraps on app startup via `provideAppInitializer`, exposes read-only Angular signals (`session`, `isAuthenticated`, `isGuest`, `user`, `guestPolicy`), and drives `startLogin()`, `continueAsGuest()`, and `logout()`.
+- **`requireAuthenticatedGuard` / `requireGuestOrAuthGuard`** protect routes cleanly and preserve `returnUrl`.
 
 ---
 
@@ -190,12 +260,22 @@ Server-sent streams use `fetch` with a readable stream, not `EventSource`, so th
 
 ---
 
+## Automated Security Guardrails & Keycloak E2E CI
+
+To prevent regressions from weakening the security model over time, CI enforces three automated layers:
+
+1. **Static security guardrails (every PR).** Fails immediately if any change introduces `SameSite=Lax`/`None`, `HttpOnly=false`, `Secure=false`, CORS, disabled JWT checks, `'unsafe-inline'` in `script-src`/`style-src-elem`, `'unsafe-eval'`, `id_token_hint`, unsigned `X-Bff-Guest-Id`, direct cookie writes outside `BffCookieService`, an unannotated BFF endpoint, or `localStorage`/`sessionStorage`/`document.cookie`/`Authorization` headers in `@angular-jig/bff-auth`.
+2. **In-process `SecurityInvariant` tests + real Chromium CSP nonce gate (every PR).** Verifies every backend security invariant against an in-process OIDC IdP, checks NuGet packaging (`dotnet pack`) and Angular library typechecking (`tsc`), and renders the built SPA through the BFF in headless Chromium to assert distinct per-request CSP nonces and zero `securitypolicyviolation` events.
+3. **Path-filtered real Keycloak E2E workflow (runs only when auth/BFF packages change).** Spins up Keycloak in Docker (`http://localhost:8080`) against the BFF (`https://127.0.0.1:5001`) and downstream API (`http://127.0.0.1:5002`) so Chromium exercises a **genuinely cross-site** OAuth redirect with `SameSite=Strict` cookies: anonymous boot → lazy guest creation → protected route redirect → interactive Keycloak PKCE login → trampoline completion → rotated session cookie → downstream private user-claim assets → deep-link reload → logout with zero `id_token_hint` and zero browser tokens.
+
+---
+
 ## How This Protects Against Attack Vectors
 
 | Attack Vector / Pattern | Protection Mechanism |
 | --- | --- |
 | **XSS Token / Credential Theft** | Tokens never reach browser JS or Web Storage; the session ID is `HttpOnly`; logout sends no `id_token_hint`. XSS cannot exfiltrate replayable tokens. |
-| **XSS Session Riding** | Not prevented by cookies or headers. Reduced by the SPA CSP, Trusted Types, self-hosted or SRI-pinned scripts, and short idle timeouts. |
+| **XSS Session Riding** | Not prevented by cookies or headers. Reduced by per-request nonced CSP (`ngCspNonce`, zero `'unsafe-eval'`, `script-src-attr 'none'`), Trusted Types, self-hosted or SRI-pinned scripts, and short idle timeouts. |
 | **Cross-Site Request Forgery (CSRF)** | `SameSite=Strict` cookies + mandatory `X-CSRF: 1` + Fetch Metadata checks + `Origin` rule from the guard matrix + CORS disabled. |
 | **Cross-Site WebSocket Hijacking** | Mandatory exact `Origin` and `Sec-Fetch-Site: same-origin` on the upgrade; Strict cookie is not sent on cross-site handshakes. |
 | **Login CSRF** | `POST /bff/callback/complete` verifies the Strict per-transaction cookie against the server-side `AuthTransaction` in constant time. |
@@ -216,12 +296,13 @@ Server-sent streams use `fetch` with a readable stream, not `EventSource`, so th
 | **Lateral Token Replay Between APIs** | Per-audience downstream tokens; APIs validate `aud`. |
 | **Forged or Replayed Back-Channel Logout** | Full `logout_token` validation, `jti` replay cache, throttled JWKS refresh. |
 | **Zombie Sessions After IdP Logout / Compromise** | Immediate server-side deletion, RFC 7009 revocation, back-channel logout indexed by `(sub, sid)`, SignalR connections closed and periodically re-checked. |
+| **Copy-Paste Security Drift Across Apps** | Shared `StrictBff.AspNetCore` and `@angular-jig/bff-auth` libraries plus automated static guardrails, invariant tests, and path-filtered Keycloak E2E CI. |
 
 ---
 
 ## Open Items To Confirm
 
-1. Whether the IdP supports `logout_hint` and how it behaves without `id_token_hint`.
-2. Whether the IdP supports token exchange or resource-scoped tokens for per-audience downstream credentials.
-3. Kestrel's handling of malformed or duplicate cookie names carrying the `__Host-` prefix, tested directly.
+1. Whether the production IdP supports `logout_hint` and how its UX behaves without `id_token_hint` (Keycloak 26 shows a clean logout confirmation prompt).
+2. Whether the production IdP supports token exchange or resource-scoped tokens for per-audience downstream credentials.
+3. Kestrel's handling of malformed or duplicate cookie names carrying the `__Host-` prefix under the target ingress/proxy layer.
 4. Timeout values, guest TTLs and global caps, which are starting points to tune against real traffic.
