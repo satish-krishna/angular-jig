@@ -40,3 +40,16 @@ export const routes: Routes = [
   { path: 'settings', canActivate: [requireAuthenticatedGuard], loadComponent: () => ... },
 ];
 ```
+
+## Session key/value scoping (`writeOnce` vs `mutable`)
+
+```ts
+// Scope the session to a single named transaction (immutable once set):
+await auth.setSessionItem('tx.primary', 'order-100', 'writeOnce');
+const tx = await auth.getSessionItem('tx.primary'); // readable multiple times
+
+// Or track a mutable key across multiple transactions:
+await auth.setSessionItem('tx.active', 'step-1', 'mutable');
+await auth.setSessionItem('tx.active', 'step-2', 'mutable');
+await auth.removeSessionItem('tx.active');
+```

@@ -41,6 +41,8 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
     public int MaxLiveGuestSessions { get; }
     public int MaxPendingAuthTransactions { get; }
     public string? WebRootOverride { get; }
+    public string? SpaDevServerUrl { get; }
+    public IReadOnlyDictionary<string, string?>? ExtraConfig { get; }
 
     public BffTestAppFactory(
         string downstreamBaseUrl,
@@ -48,7 +50,9 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
         bool autoCreateOnApiWrite = true,
         int maxLiveGuestSessions = 10_000,
         int maxPendingAuthTransactions = 5_000,
-        string? webRootOverride = null)
+        string? webRootOverride = null,
+        string? spaDevServerUrl = null,
+        IReadOnlyDictionary<string, string?>? extraConfig = null)
     {
         DownstreamBaseUrl = downstreamBaseUrl;
         GuestMode = guestMode;
@@ -56,6 +60,8 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
         MaxLiveGuestSessions = maxLiveGuestSessions;
         MaxPendingAuthTransactions = maxPendingAuthTransactions;
         WebRootOverride = webRootOverride;
+        SpaDevServerUrl = spaDevServerUrl;
+        ExtraConfig = extraConfig;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -68,10 +74,10 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
 
         builder.ConfigureAppConfiguration((_, config) =>
         {
-            config.AddInMemoryCollection(new Dictionary<string, string?>
+            var values = new Dictionary<string, string?>
             {
                 ["Bff:DownstreamApiBaseUrl"] = DownstreamBaseUrl,
-                ["Bff:SpaDevServerUrl"] = "",
+                ["Bff:SpaDevServerUrl"] = SpaDevServerUrl ?? "",
                 ["Bff:FetchMetadata"] = "FailClosed",
                 ["Bff:EnableHsts"] = "true",
                 ["Bff:MaxPendingAuthTransactions"] = MaxPendingAuthTransactions.ToString(),
@@ -87,7 +93,17 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
                 ["Bff:RateLimits:GuestPermitLimitPerMinute"] = "1000",
                 ["Bff:RateLimits:LoginPermitLimitPerMinute"] = "1000",
                 ["Bff:RateLimits:BackchannelLogoutPermitLimitPerMinute"] = "1000",
-            });
+            };
+
+            if (ExtraConfig is not null)
+            {
+                foreach (var kv in ExtraConfig)
+                {
+                    values[kv.Key] = kv.Value;
+                }
+            }
+
+            config.AddInMemoryCollection(values);
         });
 
         builder.ConfigureServices(services =>

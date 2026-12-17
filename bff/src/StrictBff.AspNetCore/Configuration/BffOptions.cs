@@ -37,6 +37,7 @@ public sealed class BffOptions
     public List<string> KnownProxies { get; set; } = [];
     public OidcOptions Oidc { get; set; } = new();
     public GuestSessionOptions Guest { get; set; } = new();
+    public SessionDataOptions SessionData { get; set; } = new();
     public BffRateLimitOptions RateLimits { get; set; } = new();
 }
 
@@ -74,6 +75,25 @@ public sealed class GuestSessionOptions
     public string GuestJwtIssuer { get; set; } = "https://angular-jig.bff.internal";
     public string GuestJwtAudience { get; set; } = "angular-jig-downstream-api";
     public TimeSpan GuestJwtLifetime { get; set; } = TimeSpan.FromMinutes(5);
+}
+
+public enum SessionItemWriteMode
+{
+    /// <summary>Key can be set once and read multiple times; subsequent writes or deletes are rejected.</summary>
+    WriteOnce,
+
+    /// <summary>Key can be set, updated, deleted, and read multiple times.</summary>
+    Mutable,
+}
+
+public sealed class SessionDataOptions
+{
+    public bool Enabled { get; set; } = true;
+    public SessionItemWriteMode DefaultWriteMode { get; set; } = SessionItemWriteMode.Mutable;
+    public bool AllowModeOverridePerKey { get; set; } = true;
+    public int MaxKeysPerSession { get; set; } = 32;
+    public int MaxKeyLength { get; set; } = 64;
+    public int MaxValueLength { get; set; } = 2_048;
 }
 
 public sealed class BffRateLimitOptions

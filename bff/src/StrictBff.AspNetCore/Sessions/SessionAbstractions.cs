@@ -1,3 +1,5 @@
+using StrictBff.AspNetCore.Configuration;
+
 namespace StrictBff.AspNetCore.Sessions;
 
 public interface ISessionStore
@@ -8,6 +10,51 @@ public interface ISessionStore
     Task DeleteAsync(string sessionKeyHash, CancellationToken ct);
     Task IndexIdpSessionAsync(string subject, string? sid, string sessionKeyHash, CancellationToken ct);
     Task<IReadOnlyList<string>> FindByIdpSessionAsync(string subject, string? sid, CancellationToken ct);
+
+    Task<SessionItemWriteResult> TrySetItemAsync(
+        string sessionKeyHash,
+        string key,
+        string value,
+        SessionItemWriteMode mode,
+        int maxKeysPerSession,
+        TimeSpan guestWrittenSlidingExpiration,
+        DateTimeOffset now,
+        CancellationToken ct);
+
+    Task<SessionItemDeleteResult> TryRemoveItemAsync(
+        string sessionKeyHash,
+        string key,
+        DateTimeOffset now,
+        CancellationToken ct);
+}
+
+public interface ISessionDataService
+{
+    Task<SessionItemWriteResult> SetAsync(
+        HttpContext context,
+        string key,
+        string value,
+        SessionItemWriteMode? mode = null,
+        CancellationToken ct = default);
+
+    Task<SessionItemEntry?> GetAsync(
+        HttpContext context,
+        string key,
+        CancellationToken ct = default);
+
+    Task<string?> GetValueAsync(
+        HttpContext context,
+        string key,
+        CancellationToken ct = default);
+
+    Task<IReadOnlyDictionary<string, SessionItemEntry>?> GetAllAsync(
+        HttpContext context,
+        CancellationToken ct = default);
+
+    Task<SessionItemDeleteResult> RemoveAsync(
+        HttpContext context,
+        string key,
+        CancellationToken ct = default);
 }
 
 public interface IAuthTransactionStore

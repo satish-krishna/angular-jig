@@ -1,3 +1,5 @@
+using StrictBff.AspNetCore.Configuration;
+
 namespace StrictBff.AspNetCore.Sessions;
 
 public enum SessionKind
@@ -21,6 +23,49 @@ public sealed record UserProfile(
     string? Email,
     IReadOnlyList<string> Roles);
 
+public sealed record SessionItemEntry(
+    string Value,
+    SessionItemWriteMode Mode,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt);
+
+public enum SessionItemWriteStatus
+{
+    Created,
+    Updated,
+    AlreadySet,
+    CapacityReached,
+    SessionNotFound,
+    Disabled,
+    ModeNotAllowed,
+    InvalidInput,
+}
+
+public enum SessionItemDeleteStatus
+{
+    Deleted,
+    NotFound,
+    ImmutableWriteOnce,
+    SessionNotFound,
+    Disabled,
+    InvalidInput,
+}
+
+public sealed record SessionItemWriteResult(
+    SessionItemWriteStatus Status,
+    SessionItemEntry? Entry = null,
+    string? Error = null)
+{
+    public bool Succeeded => Status is SessionItemWriteStatus.Created or SessionItemWriteStatus.Updated;
+}
+
+public sealed record SessionItemDeleteResult(
+    SessionItemDeleteStatus Status,
+    string? Error = null)
+{
+    public bool Succeeded => Status == SessionItemDeleteStatus.Deleted;
+}
+
 public sealed record BffSession(
     string SessionKeyHash,
     string PublicSessionId,
@@ -35,7 +80,14 @@ public sealed record BffSession(
     DateTimeOffset LastAccessedAt,
     DateTimeOffset SlidingExpiresAt,
     DateTimeOffset AbsoluteExpiresAt,
-    string? GuestUpgradeStatus = null);
+    string? GuestUpgradeStatus = null,
+    IReadOnlyDictionary<string, SessionItemEntry>? Items = null)
+{
+    private static readonly IReadOnlyDictionary<string, SessionItemEntry> EmptyItems =
+        new Dictionary<string, SessionItemEntry>(StringComparer.Ordinal);
+
+    public IReadOnlyDictionary<string, SessionItemEntry> SafeItems => Items ?? EmptyItems;
+}
 
 public sealed record AuthTransaction(
     string TxId,
@@ -62,6 +114,19 @@ public sealed record SessionResponseDto(
     GuestPolicyDto GuestPolicy,
     string LoginUrl,
     string? GuestUpgradeStatus = null);
+
+public sealed record SessionItemDto(
+    string Key,
+    string Value,
+    string Mode,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt);
+
+public sealed record SessionItemsListResponse(IReadOnlyList<SessionItemDto> Items);
+
+public sealed record SetSessionItemRequest(
+    string? Value,
+    string? Mode = null);
 
 public sealed record CallbackCompleteRequest(
     string? Code,
