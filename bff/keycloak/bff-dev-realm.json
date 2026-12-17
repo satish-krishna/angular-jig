@@ -1,0 +1,71 @@
+{
+  "realm": "bff-dev",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "angular-jig-bff",
+      "name": "Hero Ops Console BFF",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "bff-dev-secret-change-in-prod",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "redirectUris": [
+        "https://localhost:5001/bff/callback",
+        "https://127.0.0.1:5001/bff/callback"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://localhost:5001/signed-out##https://127.0.0.1:5001/signed-out",
+        "backchannel.logout.url": "https://host.docker.internal:5001/bff/backchannel-logout",
+        "backchannel.logout.session.required": "true"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "commander",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Hero",
+      "lastName": "Commander",
+      "email": "commander@heroops.local",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "hero123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["commander", "offline_access"]
+    },
+    {
+      "username": "operator",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Field",
+      "lastName": "Operator",
+      "email": "operator@heroops.local",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "hero123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["operator", "offline_access"]
+    }
+  ],
+  "roles": {
+    "realm": [
+      { "name": "commander" },
+      { "name": "operator" },
+      { "name": "offline_access" }
+    ]
+  }
+}

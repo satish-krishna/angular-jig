@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <IsPackable>true</IsPackable>
+    <PackageId>StrictBff.AspNetCore</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>satish-krishna</Authors>
+    <Description>Drop-in ASP.NET Core (.NET 10) + YARP Backend-for-Frontend library for SPAs with interactive OAuth 2.0 PKCE, 100% SameSite=Strict __Host- cookies, dual lazy/eager guest sessions, per-request CSP nonces, and UI-only endpoint enforcement.</Description>
+    <PackageTags>bff;oauth;oidc;pkce;yarp;spa;angular;security;samesite-strict;csp</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.12.0" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.12.0" />
+    <PackageReference Include="Yarp.ReverseProxy" Version="2.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

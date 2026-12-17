@@ -1,0 +1,32 @@
+<div class="sign-in">
+  <hlm-card class="sign-in__card">
+    <hlm-card-header>
+      <h1 hlmH1 variant="compact">{{ vm.heading() }}</h1>
+      <p hlmMuted>{{ vm.subtitle() }}</p>
+    </hlm-card-header>
+
+    <div hlmCardContent class="sign-in__content">
+      @if (vm.errorMessage(); as error) {
+        <p hlmSmall>{{ error }}</p>
+      }
+
+      @if (vm.statusNotice(); as notice) {
+        <p hlmMuted>{{ notice }}</p>
+      }
+
+      <div class="sign-in__actions">
+        <button hlmBtn type="button" (click)="vm.signIn()">
+          <ng-icon hlmIcon name="lucideLogIn" />
+          <span>Sign in with OIDC (PKCE)</span>
+        </button>
+
+        @if (vm.canContinueAsGuest()) {
+          <button hlmBtn type="button" variant="outline" (click)="vm.continueAsGuest()">
+            <ng-icon hlmIcon name="lucideUser" />
+            <span>Continue as Guest</span>
+          </button>
+        }
+      </div>
+    </div>
+  </hlm-card>
+</div>

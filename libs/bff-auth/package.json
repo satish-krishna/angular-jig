@@ -1,0 +1,19 @@
+{
+  "name": "@angular-jig/bff-auth",
+  "version": "0.1.0",
+  "description": "Drop-in Angular 20+ BFF authentication client for StrictBff.AspNetCore (zero browser tokens, SameSite=Strict HttpOnly cookies, dual lazy/eager guest sessions, CSRF interceptor, and functional route guards).",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "sideEffects": false,
+  "peerDependencies": {
+    "@angular/common": ">=20.0.0",
+    "@angular/core": ">=20.0.0",
+    "@angular/router": ">=20.0.0",
+    "rxjs": ">=7.8.0"
+  }
+}

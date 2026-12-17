@@ -1,0 +1,17 @@
+@reference "../../styles.css";
+
+.sign-in {
+  @apply flex items-center justify-center p-6;
+}
+
+.sign-in__card {
+  @apply w-full max-w-md;
+}
+
+.sign-in__content {
+  @apply flex flex-col gap-4;
+}
+
+.sign-in__actions {
+  @apply flex flex-wrap items-center gap-3;
+}

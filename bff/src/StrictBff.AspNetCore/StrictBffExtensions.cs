@@ -1,0 +1,259 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using StrictBff.AspNetCore.Configuration;
+using StrictBff.AspNetCore.Endpoints;
+using StrictBff.AspNetCore.Oidc;
+using StrictBff.AspNetCore.Proxy;
+using StrictBff.AspNetCore.Security;
+using StrictBff.AspNetCore.Sessions;
+
+namespace StrictBff.AspNetCore;
+
+public interface IStrictBffBuilder
+{
+    IServiceCollection Services { get; }
+}
+
+public static class StrictBffExtensions
+{
+    public static IStrictBffBuilder AddStrictBff(
+        this IServiceCollection services,
+        IConfigurationSection configurationSection)
+    {
+        services.Configure<BffOptions>(configurationSection);
+        return RegisterCoreServices(services);
+    }
+
+    public static IStrictBffBuilder AddStrictBff(
+        this IServiceCollection services,
+        Action<BffOptions> configure)
+    {
+        services.Configure(configure);
+        return RegisterCoreServices(services);
+    }
+
+    public static IStrictBffBuilder AddSessionStore<TStore>(this IStrictBffBuilder builder)
+        where TStore : class, ISessionStore
+    {
+        builder.Services.Replace(ServiceDescriptor.Singleton<ISessionStore, TStore>());
+        return builder;
+    }
+
+    public static IStrictBffBuilder AddAuthTransactionStore<TStore>(this IStrictBffBuilder builder)
+        where TStore : class, IAuthTransactionStore
+    {
+        builder.Services.Replace(ServiceDescriptor.Singleton<IAuthTransactionStore, TStore>());
+        return builder;
+    }
+
+    public static IStrictBffBuilder AddRefreshLock<TLock>(this IStrictBffBuilder builder)
+        where TLock : class, ISessionRefreshLock
+    {
+        builder.Services.Replace(ServiceDescriptor.Singleton<ISessionRefreshLock, TLock>());
+        return builder;
+    }
+
+    public static IStrictBffBuilder AddJtiReplayCache<TCache>(this IStrictBffBuilder builder)
+        where TCache : class, IJtiReplayCache
+    {
+        builder.Services.Replace(ServiceDescriptor.Singleton<IJtiReplayCache, TCache>());
+        return builder;
+    }
+
+    public static IStrictBffBuilder AddGuestUpgradeHandler<THandler>(this IStrictBffBuilder builder)
+        where THandler : class, IGuestUpgradeHandler
+    {
+        builder.Services.AddSingleton<IGuestUpgradeHandler, THandler>();
+        return builder;
+    }
+
+    public static WebApplication UseStrictBff(this WebApplication app)
+    {
+        var runtimeOptions = app.Services.GetRequiredService<IOptions<BffOptions>>().Value;
+
+        var forwardedHeadersOptions = new ForwardedHeadersOptions
+        {
+            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+        };
+        forwardedHeadersOptions.KnownIPNetworks.Clear();
+        forwardedHeadersOptions.KnownProxies.Clear();
+        foreach (var proxyIp in runtimeOptions.KnownProxies)
+        {
+            if (IPAddress.TryParse(proxyIp, out var parsed))
+            {
+                forwardedHeadersOptions.KnownProxies.Add(parsed);
+            }
+        }
+
+        app.UseForwardedHeaders(forwardedHeadersOptions);
+        app.UseMiddleware<SecurityHeadersMiddleware>();
+        app.UseMiddleware<PathNormalizationAndCookieHygieneMiddleware>();
+        app.UseRouting();
+        app.UseRateLimiter();
+        app.UseMiddleware<UiAccessEnforcementMiddleware>();
+        return app;
+    }
+
+    public static WebApplication MapStrictBff(this WebApplication app)
+    {
+        var runtimeOptions = app.Services.GetRequiredService<IOptions<BffOptions>>().Value;
+
+        app.MapBffEndpoints();
+        app.MapBffReverseProxy();
+
+        if (string.IsNullOrWhiteSpace(runtimeOptions.SpaDevServerUrl))
+        {
+            string ResolveIndexPath() => Path.Combine(
+                app.Environment.WebRootPath ?? Path.Combine(app.Environment.ContentRootPath, "wwwroot"),
+                "index.html");
+
+            var rootElementTag = runtimeOptions.SpaRootElementTag;
+
+            app.MapGet("/", (HttpContext context) =>
+                SpaIndexRenderer.WriteNoncedIndexAsync(context, ResolveIndexPath(), rootElementTag))
+                .AllowProtocolException(
+                    UiAccessPolicy.ExceptionSpaStatic,
+                    "SPA entry point serving per-request nonced index.html with zero session writes.");
+
+            app.MapGet("/index.html", (HttpContext context) =>
+                SpaIndexRenderer.WriteNoncedIndexAsync(context, ResolveIndexPath(), rootElementTag))
+                .AllowProtocolException(
+                    UiAccessPolicy.ExceptionSpaStatic,
+                    "SPA index.html served with per-request CSP nonce and zero session writes.");
+
+            app.UseWhen(
+                ctx => !ctx.Request.Path.Equals("/index.html", StringComparison.OrdinalIgnoreCase),
+                staticApp => staticApp.UseStaticFiles(new StaticFileOptions
+                {
+                    OnPrepareResponse = ctx =>
+                    {
+                        ctx.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+                    },
+                }));
+
+            app.MapFallback(async context =>
+            {
+                if (context.Request.Path.StartsWithSegments("/bff", StringComparison.OrdinalIgnoreCase)
+                    || context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    await context.Response.WriteAsJsonAsync(new { error = "not_found" });
+                    return;
+                }
+
+                await SpaIndexRenderer.WriteNoncedIndexAsync(context, ResolveIndexPath(), rootElementTag);
+            })
+            .AllowProtocolException(
+                UiAccessPolicy.ExceptionSpaStatic,
+                "SPA client-side route fallback serving per-request nonced index.html for non-/bff and non-/api requests.");
+        }
+
+        return app;
+    }
+
+    private static IStrictBffBuilder RegisterCoreServices(IServiceCollection services)
+    {
+        services.AddDataProtection();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddHttpClient(OidcClientService.BackchannelHttpClientName);
+
+        services.TryAddSingleton<ISessionStore, InMemorySessionStore>();
+        services.TryAddSingleton<IAuthTransactionStore, InMemoryAuthTransactionStore>();
+        services.TryAddSingleton<IJtiReplayCache, InMemoryJtiReplayCache>();
+        services.TryAddSingleton<ISessionRefreshLock, KeyedSemaphoreSessionRefreshLock>();
+        services.TryAddSingleton<ITokenProtector, DataProtectionTokenProtector>();
+        services.TryAddSingleton<BffCookieService>();
+        services.TryAddSingleton<GuestJwtSigningKeyProvider>();
+        services.TryAddSingleton<OidcClientService>();
+        services.TryAddSingleton<IGuestDownstreamAuthStrategy, SignedGuestJwtAuthStrategy>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IGuestUpgradeHandler, DefaultGuestUpgradeHandler>());
+        services.TryAddScoped<SessionLifecycleService>();
+
+        services.AddRateLimiter(limiterOptions =>
+        {
+            limiterOptions.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+            limiterOptions.AddPolicy(BffEndpoints.GuestRateLimitPolicy, context =>
+            {
+                var opts = context.RequestServices.GetRequiredService<IOptions<BffOptions>>().Value;
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: GetRateLimitPartitionKey(context.Connection.RemoteIpAddress),
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = opts.RateLimits.GuestPermitLimitPerMinute,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                    });
+            });
+
+            limiterOptions.AddPolicy(BffEndpoints.LoginRateLimitPolicy, context =>
+            {
+                var opts = context.RequestServices.GetRequiredService<IOptions<BffOptions>>().Value;
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: GetRateLimitPartitionKey(context.Connection.RemoteIpAddress),
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = opts.RateLimits.LoginPermitLimitPerMinute,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                    });
+            });
+
+            limiterOptions.AddPolicy(BffEndpoints.BackchannelLogoutRateLimitPolicy, context =>
+            {
+                var opts = context.RequestServices.GetRequiredService<IOptions<BffOptions>>().Value;
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: GetRateLimitPartitionKey(context.Connection.RemoteIpAddress),
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = opts.RateLimits.BackchannelLogoutPermitLimitPerMinute,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                    });
+            });
+        });
+
+        services.AddBffReverseProxy();
+        return new StrictBffBuilder(services);
+    }
+
+    private static string GetRateLimitPartitionKey(IPAddress? address)
+    {
+        if (address is null)
+        {
+            return "unknown";
+        }
+
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return address.ToString();
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            var bytes = address.GetAddressBytes();
+            Array.Clear(bytes, 8, 8); // Mask to /64 prefix
+            return $"{new IPAddress(bytes)}/64";
+        }
+
+        return address.ToString();
+    }
+
+    private sealed class StrictBffBuilder(IServiceCollection services) : IStrictBffBuilder
+    {
+        public IServiceCollection Services { get; } = services;
+    }
+}
