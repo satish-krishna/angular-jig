@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+// Mechanical BFF security guardrail gate.
+// Fails CI if a change weakens strict cookies, disables CORS/JWT checks,
+// adds an unannotated BFF endpoint, or stores tokens in Angular auth code.
+
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const BFF_SRC = join(ROOT, 'bff', 'src');
+const ANGULAR_AUTH = join(ROOT, 'src', 'app', 'auth');
+
+function walk(dir, ext) {
+  const results = [];
+  for (const entry of readdirSync(dir)) {
+    if (entry === 'bin' || entry === 'obj' || entry === 'node_modules') continue;
+    const full = join(dir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) {
+      results.push(...walk(full, ext));
+    } else if (full.endsWith(ext)) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+const failures = [];
+
+function checkPattern(file, content, regex, rule, reason) {
+  const lines = content.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (regex.test(lines[i])) {
+      failures.push({
+        file: relative(ROOT, file),
+        line: i + 1,
+        rule,
+        reason,
+        snippet: lines[i].trim(),
+      });
+    }
+  }
+}
+
+// 1. Backend BFF & Downstream API invariants
+const csFiles = walk(BFF_SRC, '.cs');
+for (const file of csFiles) {
+  const rel = relative(ROOT, file);
+  const content = readFileSync(file, 'utf8');
+
+  checkPattern(file, content, /SameSiteMode\.(Lax|None)/, 'strict-cookies-only', 'All BFF cookies must use SameSiteMode.Strict (ADR-0002).');
+  checkPattern(file, content, /HttpOnly\s*=\s*false/, 'httponly-cookies-only', 'All BFF cookies must be HttpOnly (ADR-0001).');
+  checkPattern(file, content, /Secure\s*=\s*false|CookieSecurePolicy\.None/, 'secure-cookies-only', 'All BFF cookies must be Secure (ADR-0002).');
+  checkPattern(file, content, /\b(AllowAnyOrigin|UseCors|AddCors|WithOrigins)\b/, 'no-cors-on-bff', 'Cross-origin CORS must remain disabled on BFF endpoints (ADR-0003).');
+  checkPattern(file, content, /ValidateIssuerSigningKey\s*=\s*false|ValidateLifetime\s*=\s*false|ValidateIssuer\s*=\s*false/, 'strict-jwt-validation', 'JWT signature, issuer, and lifetime validation must remain enabled.');
+  checkPattern(file, content, /script-src[^;]*unsafe-inline|unsafe-eval/i, 'strict-csp-scripts', 'CSP must never allow unsafe-inline in script-src or unsafe-eval.');
+
+  if (!rel.endsWith('BffCookieService.cs')) {
+    checkPattern(file, content, /Cookies\.(Append|Delete)\s*\(/, 'single-cookie-choke-point', 'All cookies must be issued/cleared exclusively through BffCookieService.');
+  }
+
+  // 2. Every mapped endpoint in BffHost must declare RequireUiXhr() or AllowProtocolException(...)
+  if (rel.startsWith('bff/src/BffHost/Endpoints/') || rel === 'bff/src/BffHost/Program.cs') {
+    const mapMatches = [...content.matchAll(/app\.(MapGet|MapPost|MapPut|MapDelete|MapPatch|MapMethods|MapFallback)\s*\(/g)];
+    for (const match of mapMatches) {
+      const start = match.index;
+      // Inspect until the next semicolon-terminated statement block after the handler body.
+      const rest = content.slice(start);
+      const nextMapIdx = rest.slice(1).search(/\n\s*app\.(MapGet|MapPost|MapPut|MapDelete|MapPatch|MapMethods|MapFallback)\s*\(/);
+      const statementSlice = nextMapIdx === -1 ? rest : rest.slice(0, nextMapIdx + 1);
+      if (!/\.RequireUiXhr\s*\(|\.AllowProtocolException\s*\(/.test(statementSlice)) {
+        const lineNum = content.slice(0, start).split('\n').length;
+        failures.push({
+          file: rel,
+          line: lineNum,
+          rule: 'explicit-endpoint-access-policy',
+          reason: 'Every BFF endpoint must declare .RequireUiXhr() or .AllowProtocolException(...) (ADR-0003).',
+          snippet: content.split('\n')[lineNum - 1].trim(),
+        });
+      }
+    }
+  }
+}
+
+// 3. Frontend Angular auth token-isolation invariants
+const authTsFiles = walk(ANGULAR_AUTH, '.ts').filter((f) => !f.endsWith('.spec.ts'));
+for (const file of authTsFiles) {
+  const content = readFileSync(file, 'utf8');
+  checkPattern(file, content, /\b(localStorage|sessionStorage)\b/, 'no-browser-token-storage', 'Auth layer must never touch localStorage or sessionStorage (ADR-0001).');
+  checkPattern(file, content, /document\.cookie/, 'no-js-cookie-access', 'Auth layer must never read or write cookies from JS (ADR-0001).');
+  checkPattern(file, content, /['"]Authorization['"]\s*:/i, 'no-browser-bearer-headers', 'Angular must never attach Authorization headers; BffHost owns all tokens (ADR-0001).');
+}
+
+if (failures.length > 0) {
+  console.error(`BFF security guardrail check FAILED with ${failures.length} violation(s):\n`);
+  for (const f of failures) {
+    console.error(`  [${f.rule}] ${f.file}:${f.line}`);
+    console.error(`    ${f.reason}`);
+    console.error(`    > ${f.snippet}\n`);
+  }
+  process.exit(1);
+}
+
+console.log(`BFF security guardrail check passed (${csFiles.length} C# files, ${authTsFiles.length} Angular auth files).`);
