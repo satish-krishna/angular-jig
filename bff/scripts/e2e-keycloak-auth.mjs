@@ -166,20 +166,15 @@ try {
     });
   });
 
+  let capturedLogoutNavigationUrl = null;
+
   page.on('request', (req) => {
     const url = req.url();
     if (url.includes('/protocol/openid-connect/auth?')) {
       capturedAuthorizeUrl = url;
     }
-  });
-
-  page.on('response', async (res) => {
-    if (res.url() === `${BFF_ORIGIN}/bff/logout` && res.request().method() === 'POST') {
-      try {
-        capturedLogoutPayload = await res.json();
-      } catch {
-        // Ignore parse error; assertion below will fail clearly.
-      }
+    if (url.includes('/protocol/openid-connect/logout')) {
+      capturedLogoutNavigationUrl = url;
     }
   });
 
@@ -304,22 +299,40 @@ try {
   cspViolations.push(...preLogoutViolations);
 
   // Phase 5: Logout (zero id_token_hint, session & cookie cleared)
+  const logoutResponsePromise = page.waitForResponse(
+    (res) => res.url() === `${BFF_ORIGIN}/bff/logout` && res.request().method() === 'POST',
+    { timeout: 15_000 },
+  );
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await page.waitForTimeout(1000);
-
-  // Keycloak 26 shows a logout confirmation button when id_token_hint is intentionally omitted.
-  const kcLogoutButton = page.locator('#kc-logout');
-  if (await kcLogoutButton.isVisible().catch(() => false)) {
-    await kcLogoutButton.click();
+  const logoutRes = await logoutResponsePromise;
+  assert(logoutRes.status() === 200, `POST /bff/logout expected 200, got ${logoutRes.status()}`);
+  try {
+    capturedLogoutPayload = await logoutRes.json();
+  } catch {
+    // Immediate cross-origin window.location.assign() can evict Chromium's response body buffer;
+    // capturedLogoutNavigationUrl below captures the exact endSessionUrl navigated to by the browser.
   }
 
-  await page.waitForURL((u) => u.origin === BFF_ORIGIN, { timeout: 15_000 });
+  // Keycloak 26 either redirects straight to /signed-out (with refresh token revoked + logout_hint)
+  // or shows a #kc-logout confirmation button when id_token_hint is omitted.
+  const signedOutUrl = (u) => u.origin === BFF_ORIGIN && u.pathname === '/signed-out';
+  const kcLogoutButton = page.locator('#kc-logout');
+  const signedOutPromise = page.waitForURL(signedOutUrl, { timeout: 15_000 }).then(() => 'signed-out');
+  const confirmPromise = kcLogoutButton.waitFor({ state: 'visible', timeout: 15_000 }).then(() => 'kc-confirm');
+  signedOutPromise.catch(() => {});
+  confirmPromise.catch(() => {});
+
+  const outcome = await Promise.race([signedOutPromise, confirmPromise]);
+  if (outcome === 'kc-confirm') {
+    await kcLogoutButton.click();
+    await page.waitForURL(signedOutUrl, { timeout: 15_000 });
+  }
   await page.waitForLoadState('networkidle');
 
-  assert(capturedLogoutPayload !== null, 'Did not observe POST /bff/logout response');
-  assert(typeof capturedLogoutPayload.endSessionUrl === 'string' && capturedLogoutPayload.endSessionUrl.length > 0, 'Expected endSessionUrl on logout');
-  assert(!capturedLogoutPayload.endSessionUrl.includes('id_token_hint'), `Logout URL leaked id_token_hint: ${capturedLogoutPayload.endSessionUrl}`);
-  assert(capturedLogoutPayload.endSessionUrl.includes('client_id=angular-jig-bff'), `Logout URL missing client_id: ${capturedLogoutPayload.endSessionUrl}`);
+  const endSessionUrl = capturedLogoutPayload?.endSessionUrl ?? capturedLogoutNavigationUrl;
+  assert(typeof endSessionUrl === 'string' && endSessionUrl.length > 0, 'Expected endSessionUrl on logout');
+  assert(!endSessionUrl.includes('id_token_hint'), `Logout URL leaked id_token_hint: ${endSessionUrl}`);
+  assert(endSessionUrl.includes('client_id=angular-jig-bff'), `Logout URL missing client_id: ${endSessionUrl}`);
 
   cookies = await context.cookies(BFF_ORIGIN);
   assert(!cookies.some((c) => c.name === '__Host-bff_session'), '__Host-bff_session cookie must be cleared after logout');
