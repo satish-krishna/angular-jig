@@ -5,3 +5,4 @@ TestResults/
 *.suo
 .vs/
 src/BffHost/wwwroot/
+FodyWeavers.xsd
