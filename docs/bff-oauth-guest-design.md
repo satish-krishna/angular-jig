@@ -1,6 +1,6 @@
-# BFF OAuth + Guest Sessions for `angular-jig` - Design Specification
+# BFF OAuth + Guest Sessions for `angular-jig` - Design Specification (v2, Hardened)
 
-Status: Proposed
+Status: Proposed (v2 hardened)
 Date: 2026-12-17
 
 ## Overview
@@ -8,41 +8,46 @@ Date: 2026-12-17
 This specification defines a Backend-for-Frontend (BFF) hosted inside `angular-jig` under `bff/` (ASP.NET Core on `.NET 10` + YARP) that serves the Angular 22 SPA on a single HTTPS origin and manages two session types:
 
 - **Authenticated users** signing in through interactive OAuth 2.0 / OIDC Authorization Code Flow with PKCE (`S256`).
-- **Guest users** interacting with the app without signing in, supporting both **lazy** creation (explicit "Continue as Guest" or first guest write) and **eager** creation (automatic guest session on SPA bootstrap).
+- **Guest users** interacting with the app without signing in, supporting both **lazy** creation (explicit "Continue as Guest" or first guest write) and **eager** creation (automatic guest session on SPA bootstrap) under hard allocation bounds.
+
+**Scope of the guarantee**: This design eliminates token theft and CSRF as attack classes. It does not remove XSS: script running in the SPA origin can still ride the active session while the tab is open. XSS is contained by SPA hardening (per-request CSP nonces eliminating `'unsafe-inline'`, plus Trusted Types and SRI tracked for follow-up), not by cookie or header checks alone.
 
 All architectural decisions backing this specification are recorded in [`docs/adr/`](adr/README.md):
 
-- [ADR-0001: Single-Origin .NET 10 BFF with Backend-Only Token Isolation](adr/0001-bff-single-origin-token-isolation.md)
-- [ADR-0002: 100% `SameSite=Strict` `__Host-` Cookies with Same-Origin Callback Trampoline](adr/0002-strict-cookies-and-callback-trampoline.md)
-- [ADR-0003: UI-Only BFF Endpoint Enforcement (`Sec-Fetch-*` + `X-CSRF`) and Exceptions](adr/0003-ui-only-bff-access-and-exceptions.md)
-- [ADR-0004: Unified Guest and Authenticated Sessions Supporting Lazy and Eager Creation](adr/0004-dual-lazy-eager-guest-sessions-and-upgrade.md)
+- [ADR-0001: Single-Origin `.NET 10` BFF with Backend-Only Token Isolation](adr/0001-bff-single-origin-token-isolation.md)
+- [ADR-0002: 100% `SameSite=Strict` `__Host-` Cookies with Per-Transaction Callback Trampoline](adr/0002-strict-cookies-and-callback-trampoline.md)
+- [ADR-0003: UI-Only BFF Endpoint Enforcement (`Sec-Fetch-*`, `X-CSRF`, Path Normalization) and Guard Matrix](adr/0003-ui-only-bff-access-and-exceptions.md)
+- [ADR-0004: Unified Guest and Authenticated Sessions with Bounded Allocation and Signed Guest JWTs](adr/0004-dual-lazy-eager-guest-sessions-and-upgrade.md)
 - [ADR-0005: Integrating BFF Auth with `angular-jig`'s Constitution and Offline Browser Gates](adr/0005-angular-jig-constitution-and-harness-compatibility.md)
 
 ## Security invariants
 
-1. **Zero tokens in the browser**: `access_token`, `refresh_token`, `id_token`, and PKCE `code_verifier` live exclusively in the BFF's server-side store (encrypted at rest via ASP.NET Core Data Protection) and never appear in browser JavaScript, Web Storage, or HTTP responses to the SPA.
-2. **Strict opaque cookies only**: Every cookie emitted by `BffHost` uses the `__Host-` prefix with `HttpOnly; Secure; SameSite=Strict; Path=/` and no `Domain`. Zero `SameSite=Lax` or `SameSite=None` cookies exist on the origin.
-3. **Interactive PKCE whenever a user signs in**: Human login always uses interactive Authorization Code + PKCE (`S256`), even when `BffHost` is configured as a confidential client with a `client_secret`. Guest sessions never trigger interactive login or impersonate a user token.
-4. **UI-only BFF access where the web platform allows**: All XHR endpoints (including `GET /bff/session` and `GET /api/**`) require `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: cors|same-origin`, `Sec-Fetch-Dest: empty`, and `X-CSRF: 1`, with CORS disabled and `frame-ancestors 'none'`. Only five explicit protocol boundaries are exempted (documented below and in [ADR-0003](adr/0003-ui-only-bff-access-and-exceptions.md)).
-5. **No session allocation on `GET`**: Static files, SPA routes, and `GET /bff/session` never write to the session store, preventing crawlers and health checks from exhausting backend state.
+1. **Zero tokens in the browser (including logout)**: `access_token`, `refresh_token`, `id_token`, and PKCE `code_verifier` never enter browser JS, Web Storage, or HTTP responses/URLs. `POST /bff/logout` never sends `id_token_hint` through the browser.
+2. **Strict opaque cookies + duplicate rejection**: Every cookie emitted by `BffHost` uses `__Host-` with `HttpOnly; Secure; SameSite=Strict; Path=/` and no `Domain` (`__Host-bff_session` and per-transaction `__Host-bff_tx_{txKey}`). Requests carrying duplicate `__Host-bff_session` or `__Host-bff_tx_*` cookie names are rejected (`400 Bad Request`).
+3. **Hashed session keys & per-session token encryption**: `ISessionStore` keys records by `SHA-256(sessionId)` (never raw session IDs), and encrypts tokens with a per-session Data Protection purpose (`Bff.SessionTokens.v1:{sessionKeyHash}`).
+4. **Interactive PKCE + authenticated token endpoint**: Human login always uses Authorization Code + PKCE (`S256`) with confidential client authentication, asymmetric `alg` allowlist (`RS256`, `ES256`, `PS256`), and RFC 9207 `iss` validation. Every login rotates `sessionId` and deletes the previous session (guest or authenticated).
+5. **Pre-routing path normalization + UI-only guard matrix**: Encoded slashes (`%2F`), backslashes (`\`, `%5C`), dot segments (`..`), and double slashes (`//`) on `/bff/*` and `/api/*` are rejected before routing. All XHR routes enforce `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: cors|same-origin`, `Sec-Fetch-Dest: empty`, `X-CSRF: 1` (including on `GET`), and `Origin` validation (required on unsafe methods, and validated whenever present on `GET`). CORS is disabled.
+6. **Bidirectional YARP hygiene**: Inbound strips `Cookie`, `Authorization`, `X-Bff-*`, `X-Guest-*`, and client-supplied `Forwarded`/`X-Forwarded-*`. Outbound strips `Set-Cookie` from all downstream responses.
+7. **Signed Guest JWT only**: Downstream APIs authenticate guests strictly via a short-lived BFF-signed asymmetric JWT (`sub: guest_<id>`, `actor_type: guest`, dedicated `iss` and `aud`) — zero unsigned guest identity headers.
+8. **Zero `'unsafe-inline'` CSP via per-request nonces + transport hardening**: `BffHost` stamps a fresh 128-bit CSP nonce onto `index.html` (`<app-root ngCspNonce="...">`, `style-src 'self' 'nonce-...'`, `script-src 'self' 'nonce-...'`), emits `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`, emits `Cache-Control: no-store` on `/bff/*`, `/api/*`, the trampoline, and nonced `index.html`, and scrubs `/bff/callback` query strings from logs.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     subgraph Browser["Browser (angular-jig SPA)"]
-        App["Angular 22 SPA<br/>AuthSessionService + ViewModels<br/>No tokens in JS or Web Storage"]
-        Cookie["Cookie Jar<br/>__Host-bff_session (Strict, HttpOnly)<br/>__Host-bff_tx (Strict, HttpOnly, 10m)"]
+        App["Angular 22 SPA<br/>AuthSessionService + ViewModels<br/>No tokens in JS, storage, or URLs"]
+        Cookie["Cookie Jar<br/>__Host-bff_session (Strict, HttpOnly)<br/>__Host-bff_tx_{txKey} (Strict, HttpOnly)"]
     end
 
     subgraph BFF["BffHost (ASP.NET Core .NET 10 + YARP, single origin)"]
-        Guard["Security Headers, Fetch Metadata,<br/>CSRF (X-CSRF: 1) & Rate Limiting"]
+        Guard["Path Norm, HSTS, Nonced CSP,<br/>Sec-Fetch, X-CSRF, Origin, /64 Rate Limits"]
         Auth["/bff/* Endpoints<br/>Session, Guest, Login, Trampoline, Logout"]
-        Proxy["/api/* YARP Reverse Proxy<br/>Strip Cookie, Attach Bearer / Guest Auth"]
-        Spa["SPA Static Files (prod) /<br/>ng serve Proxy (dev)"]
-        Refresh["Single-Flight Token Refresh<br/>ISessionRefreshLock + CAS"]
-        Store[("ISessionStore<br/>Encrypted Tokens + Guest Data")]
-        TxStore[("IAuthTransactionStore<br/>PKCE Verifier, State, Nonce")]
+        Proxy["/api/* YARP Reverse Proxy<br/>Strip Inbound Cookies/Forwarded & Outbound Set-Cookie"]
+        Spa["Nonced SPA Static Files (prod) /<br/>ng serve Proxy (dev)"]
+        Refresh["Single-Flight Token Refresh<br/>ISessionRefreshLock + Double-Check"]
+        Store[("ISessionStore<br/>SHA-256 Keys, Per-Session Encrypted Tokens")]
+        TxStore[("IAuthTransactionStore<br/>Capped, 10m TTL, PKCE Verifier, State, Nonce")]
     end
 
     IdP["OIDC Identity Provider<br/>Keycloak (dev) / In-Process OIDC (tests)"]
@@ -54,42 +59,16 @@ flowchart LR
     Guard --> Spa
     Auth <--> Store
     Auth <--> TxStore
-    Auth <-->|"Back-channel /token, /revoke, JWKS"| IdP
-    Browser -.->|"302 Interactive Login / Logout"| IdP
+    Auth <-->|"Back-channel /token, /revoke, JWKS (client auth)"| IdP
+    Browser -.->|"302 Interactive Login / Logout (no tokens in URL)"| IdP
     Proxy <--> Store
     Proxy --> Refresh
     Refresh <-->|"Back-channel refresh_token"| IdP
-    Proxy -->|"Bearer access_token (auth)<br/>or Guest JWT/App Token (guest)<br/>Cookie stripped"| Api
+    Proxy -->|"User JWT or Signed Guest JWT (Cookies stripped)"| Api
+    Api -->|"Response (Set-Cookie stripped)"| Proxy
 ```
 
-## Session state machine
-
-Every browser is in one of three server-side states (plus `standalone` client-only mode exclusively for `angular-jig`'s local static Playwright harness on loopback — see [ADR-0005](adr/0005-angular-jig-constitution-and-harness-compatibility.md)):
-
-```mermaid
-stateDiagram-v2
-    [*] --> Anonymous: No cookie / expired cookie
-    Anonymous --> Guest: POST /bff/guest (eager bootstrap or explicit)<br/>or lazy auto-create on guest write
-    Anonymous --> Authenticated: GET /bff/login -> IdP PKCE -> /bff/callback -> POST /bff/callback/complete
-    Guest --> Authenticated: GET /bff/login -> IdP PKCE -> /bff/callback -> POST /bff/callback/complete<br/>(rotate session ID + upgrade hook + delete guest)
-    Guest --> Anonymous: POST /bff/logout or TTL expiry
-    Authenticated --> Anonymous: POST /bff/logout, back-channel logout,<br/>refresh failure, or TTL expiry
-```
-
-| State | Backend store entry | Cookie | Downstream `/api/*` auth | TTL policy |
-| --- | --- | --- | --- | --- |
-| `Anonymous` | None (zero writes) | None | Only `AllowAnonymous` routes | None |
-| `Guest` | `BffSession` (`Kind = Guest`, `GuestId`, `PublicSessionId`, `GuestData`) | `__Host-bff_session` (`SameSite=Strict`) | Pluggable guest strategy (`SignedGuestJwt` default); never interactive login | Sliding (24h) + Absolute max (7d) |
-| `Authenticated` | `BffSession` (`Kind = Authenticated`, `Sub`, `Sid`, claims, encrypted `TokenSet`) | `__Host-bff_session` (`SameSite=Strict`, rotated on login) | `Authorization: Bearer <access_token>` (auto-refreshed) | Sliding idle (60m) + Absolute max (12h) |
-
-## Strict cookies and same-origin callback trampoline
-
-All cookies emitted by `BffHost` carry `__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, and no `Domain` ([ADR-0002](adr/0002-strict-cookies-and-callback-trampoline.md)):
-
-- **External deep links stay authenticated**: Clicking `https://app.example.com/missions/42` from Slack or email fetches static `index.html` without needing a cookie. Once Angular boots on the BFF origin, its `provideAppInitializer` fires a same-origin `GET /bff/session` request, and the browser automatically attaches `SameSite=Strict` `__Host-bff_session`.
-- **Same-origin callback trampoline**: When the IdP redirects `302` back to `GET /bff/callback?code=...&state=...`, browsers strip `SameSite=Strict` cookies on that cross-site navigation. `GET /bff/callback` therefore performs no cookie reads and no token exchange — it returns a minimal static HTML page (`CSP: default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`) loading `/bff/callback.js`. That script runs in the BFF's own origin and immediately posts `{ code, state, error }` to `POST /bff/callback/complete` with `X-CSRF: 1`, which carries the `SameSite=Strict` `__Host-bff_tx` cookie. Upon success, `/bff/callback.js` calls `window.location.replace(redirectTo)` to scrub `?code&state` from browser history.
-
-## Interactive login (PKCE) and guest-to-user upgrade
+## Interactive PKCE login, per-transaction trampoline, and guest upgrade
 
 ```mermaid
 sequenceDiagram
@@ -98,273 +77,72 @@ sequenceDiagram
     participant Store as Session & Tx Store
     participant IdP as OIDC IdP
 
-    SPA->>BFF: Same-origin GET /bff/login?returnUrl=/recruit<br/>(Sec-Fetch-Site: same-origin; carries Strict __Host-bff_session if Guest)
-    BFF->>BFF: Validate returnUrl is local relative path
-    BFF->>BFF: Generate code_verifier, code_challenge (S256), state, nonce, txId
-    BFF->>Store: Save AuthTransaction(state -> txId, code_verifier, nonce, returnUrl, prevGuestSessionId) [TTL 10m]
-    BFF-->>SPA: 302 to IdP /authorize + Set-Cookie __Host-bff_tx=txId (HttpOnly, Secure, SameSite=Strict, Path=/)
+    SPA->>BFF: Same-origin GET /bff/login?returnUrl=/recruit (carries Guest cookie if present)
+    BFF->>BFF: Validate local returnUrl (reject //, /\, %5C, control chars) + enforce pending tx cap
+    BFF->>Store: Save AuthTransaction (state -> txId, txKey, code_verifier, nonce, prevSessionId, prevGuestId, returnUrl, 10m TTL)
+    BFF-->>SPA: 302 to IdP /authorize + Set-Cookie __Host-bff_tx_{txKey}=txId (Strict, HttpOnly)
 
-    SPA->>IdP: Interactive login (user authenticates)
-    IdP-->>SPA: 302 to /bff/callback?code=...&state=...
-    SPA->>BFF: Cross-site GET /bff/callback?code=...&state=... (browser strips Strict cookies)
-    BFF-->>SPA: 200 OK minimal HTML trampoline loading /bff/callback.js<br/>(strict CSP, Referrer-Policy: no-referrer, Cache-Control: no-store)
+    SPA->>IdP: Interactive login (PKCE S256)
+    IdP-->>SPA: 302 to /bff/callback?code=...&state=...&iss=...
+    SPA->>BFF: Cross-site GET /bff/callback (Strict cookies withheld; query scrubbed from logs)
+    BFF-->>SPA: 200 OK static trampoline + /bff/callback.js (no-store, no-referrer, strict CSP)
 
-    SPA->>BFF: Same-origin POST /bff/callback/complete { code, state } + X-CSRF: 1<br/>(Sec-Fetch-Site: same-origin, Dest: empty; browser attaches Strict __Host-bff_tx)
-    BFF->>Store: Atomic fetch & delete AuthTransaction by state
-    BFF->>BFF: Constant-time verify txId == __Host-bff_tx cookie
-    BFF->>IdP: Back-channel POST /token (code, code_verifier, redirect_uri, client_id, [client_secret])
-    IdP-->>BFF: access_token, refresh_token, id_token, expires_in
-    BFF->>BFF: Validate id_token (JWKS signature, iss, aud, exp, nonce)
-    BFF->>BFF: Generate NEW 256-bit sessionId (session fixation defense)
-    BFF->>Store: Save encrypted Authenticated session + index (sub, sid) -> newSessionId
-    opt Previous guest session existed (captured at /bff/login)
-        BFF->>BFF: Invoke IGuestUpgradeHandler(guestSession, authSession)
-        BFF->>Store: Delete old guest session
+    SPA->>BFF: Same-origin POST /bff/callback/complete { code, state, iss } + X-CSRF: 1 (attaches Strict __Host-bff_tx_{txKey})
+    BFF->>Store: Atomic consume AuthTransaction by state + constant-time verify __Host-bff_tx_{txKey}
+    BFF->>IdP: Back-channel POST /token (code, code_verifier, client authentication)
+    IdP-->>BFF: access_token, refresh_token, id_token
+    BFF->>BFF: Validate id_token (JWKS, alg allowlist, iss, aud, exp, nonce) & RFC 9207 iss; discard id_token
+    BFF->>BFF: Mint NEW 256-bit sessionId (session fixation defense)
+    opt Previous guest session existed AND current __Host-bff_session cookie still matches prevGuestSessionId
+        BFF->>BFF: Invoke IGuestUpgradeHandler (validating guest data as untrusted input)
     end
-    BFF-->>SPA: 200 OK { redirectTo: returnUrl } + Set-Cookie __Host-bff_session=newSessionId (Strict) + clear __Host-bff_tx
-    SPA->>SPA: window.location.replace(redirectTo) (scrubs ?code&state from history)
+    BFF->>Store: Delete previous session (guest or prior auth), save hashed new session + (sub, sid) index
+    BFF-->>SPA: 200 OK { redirectTo: storedReturnUrl } + Set-Cookie __Host-bff_session=newSessionId + clear __Host-bff_tx_{txKey}
+    SPA->>SPA: new URL(redirectTo, location.origin) origin check -> window.location.replace(redirectTo)
 ```
 
-Key invariants:
+## Endpoint guard matrix
 
-- **Single-use transactions**: `IAuthTransactionStore.ConsumeAsync` deletes the transaction atomically on first read so callback replays fail.
-- **Open-redirect defense**: `returnUrl` must begin with `/` (and not `//` or `/\`) and parse as a relative URI; invalid values fall back to `/`.
-- **Session rotation**: Upgrading from `Guest` to `Authenticated` always generates a new `sessionId` and deletes the old guest record immediately.
-- **Resilient guest upgrade**: `IGuestUpgradeHandler` migrates guest-scoped data (such as settings/drafts) to the authenticated `sub`. If the handler throws, the error is logged and reported via `guestUpgradeStatus: "failed"` on `/bff/session` rather than blocking sign-in.
+| Route | Request type | Required checks |
+| --- | --- | --- |
+| `GET /bff/session`, `POST /bff/guest`, `POST /bff/logout`, `POST /bff/callback/complete`, `/api/*` | XHR / fetch | `Sec-Fetch-Site: same-origin`; `Sec-Fetch-Mode: cors\|same-origin`; `Sec-Fetch-Dest: empty`; `X-CSRF: 1` (including `GET`); exact `Origin` on unsafe methods and matching `Origin` whenever present on `GET`; FailClosed on missing Fetch Metadata; duplicate cookie rejection. |
+| Static SPA routes | Navigation | No cookies read, no session writes; per-request CSP nonce (`ngCspNonce`) and `Cache-Control: no-store` on `index.html`. |
+| `GET /bff/login` | Same-origin navigation | `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`; IPv4 / IPv6 `/64` rate limit; pending tx cap; strict `returnUrl` validation. |
+| `GET /bff/callback` | Cross-site navigation | Static HTML trampoline (zero query params written to DOM), `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, strict CSP (`default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`), query-string log scrubbing. |
+| `GET /bff/callback.js` | Script | `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: script`. |
+| `POST /bff/backchannel-logout` | Server to server | Signed `logout_token` (JWKS, asymmetric `alg` allowlist, `iss`, `aud`, `iat`, `exp`, `events`, no `nonce`, `sub`/`sid`, `jti` replay cache, throttled unknown-`kid` JWKS refresh), rate limit, `16 KB` body size cap, optional IP allowlist. |
+| `/hubs/*` WebSocket upgrade *(follow-up)* | WebSocket | Mandatory exact `Origin`, `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: websocket`, valid session cookie, WebSockets-only transport (no `EventSource`), periodic live session re-checks. |
+| File downloads / images under `/api/*` *(follow-up)* | XHR / fetch | Fetched as a `Blob` under XHR guard; if navigation is unavoidable, guarded `POST /bff/download-ticket` issues a 30-second single-use session-bound URL. |
 
-## Dual lazy and eager guest sessions
+## Session bounds, guest lifecycle, and downstream tokens
 
-Both modes share one configuration model (`BffOptions.Guest`) and one minting endpoint (`POST /bff/guest`) ([ADR-0004](adr/0004-dual-lazy-eager-guest-sessions-and-upgrade.md)):
+- **Authenticated sessions**: Default 30-minute sliding idle TTL and 12-hour absolute TTL (neither exceeding the IdP refresh token lifetime).
+- **Guest sessions**: Untouched guest sessions start with a 30-minute idle TTL and extend to 24-hour sliding (7-day absolute) on first write (`HasWritten = true`). Global caps limit live guest sessions (`MaxLiveGuestSessions`) and pending `AuthTransaction` records (`MaxPendingAuthTransactions`, 10-minute TTL). Rate limits partition by IPv4 address or IPv6 `/64` using `ForwardedHeaders` configured with known proxies only.
+- **Downstream credentials**:
+  - `Authenticated`: YARP forwards `Authorization: Bearer <user_access_token>` (never `id_token`). Downstream APIs validate the IdP JWT and filter assets strictly by verified `sub`, `tenant_id`, and `roles`.
+  - `Guest`: YARP forwards a short-lived (5-minute) BFF-signed asymmetric JWT (`sub: guest_<128-bit-random>`, `actor_type: guest`, dedicated `iss` and `aud`). No unsigned `X-Bff-Guest-Id` header is emitted.
+- **Logout**: `POST /bff/logout` deletes the session, revokes `refresh_token` (RFC 7009), clears `__Host-bff_session`, and returns an end-session URL carrying `client_id`, `post_logout_redirect_uri`, and optional `logout_hint` — never `id_token_hint`.
 
-```csharp
-public enum GuestSessionMode
-{
-    Lazy,
-    Eager
-}
+## Per-request CSP nonces prototype (SPA hardening)
 
-public enum GuestDownstreamAuthMode
-{
-    SignedGuestJwt,
-    ClientCredentialsWithGuestHeader,
-    TrustedHeadersOnly
-}
+When `BffHost` serves `index.html` (on `/`, `/index.html`, and SPA fallback routes):
 
-public sealed class GuestSessionOptions
-{
-    public bool Enabled { get; set; } = true;
-    public GuestSessionMode Mode { get; set; } = GuestSessionMode.Lazy;
-    public bool AutoCreateOnApiWrite { get; set; } = true;
-    public TimeSpan SlidingExpiration { get; set; } = TimeSpan.FromHours(24);
-    public TimeSpan AbsoluteExpiration { get; set; } = TimeSpan.FromDays(7);
-    public GuestDownstreamAuthMode DownstreamAuth { get; set; } = GuestDownstreamAuthMode.SignedGuestJwt;
-}
-```
-
-- **SPA bootstrap**: Angular calls `GET /bff/session` (read-only, includes `X-CSRF: 1`). When anonymous, the BFF returns `{ "kind": "anonymous", "guestPolicy": { "enabled": true, "mode": "lazy|eager", "autoCreateOnApiWrite": true }, "loginUrl": "/bff/login" }`.
-- **Eager mode**: Seeing `kind === "anonymous"` and `guestPolicy.mode === "eager"` (and not immediately after an explicit user logout), `AuthSessionService` calls `POST /bff/guest` with `X-CSRF: 1`. Only real browsers executing the SPA allocate guest sessions.
-- **Lazy mode**: Angular stays `anonymous` until either the user chooses "Continue as Guest" (`POST /bff/guest`) or performs a mutating call to an `/api/*` route tagged `GuestAutoCreate` (when `AutoCreateOnApiWrite` is enabled), which lazily mints the guest session and sets `__Host-bff_session` on the proxied response.
-- **No silent downgrade**: Calling `POST /bff/guest` while already `Authenticated` returns `409 Conflict`. Calling it while already `Guest` is idempotent (`200 OK`).
-- **Post-logout behavior**: After explicit logout, Angular lands on a signed-out state instead of immediately re-creating a guest session in eager mode.
-
-## Backend token refresh and concurrency
-
-Because an Angular screen (such as `angular-jig`'s dashboard) fires parallel `/api/*` requests, concurrent token refreshes against a rotating refresh-token IdP would trigger reuse detection and revoke the session. `BffHost` serializes refreshes per session via `ISessionRefreshLock`:
-
-```mermaid
-sequenceDiagram
-    participant R1 as API Request 1
-    participant R2 as API Request 2
-    participant Lock as ISessionRefreshLock (per sessionId)
-    participant Store as ISessionStore
-    participant IdP as IdP /token
-
-    par Concurrent requests see access_token within RefreshSkew (60s)
-        R1->>Lock: AcquireAsync(sessionId)
-        R2->>Lock: AcquireAsync(sessionId)
-    end
-    R1->>Store: Re-read session (still expiring)
-    R1->>IdP: POST /token (grant_type=refresh_token)
-    IdP-->>R1: New access_token + rotated refresh_token
-    R1->>Store: Save encrypted TokenSet
-    R1->>Lock: Release
-    R2->>Store: Re-read session (already refreshed)
-    R2->>Lock: Release (0 extra IdP calls)
-```
-
-- **Terminal refresh failure**: On `invalid_grant` or `400`/`401` from the IdP, `BffHost` deletes the session, clears `__Host-bff_session`, and returns `401 Unauthorized` JSON (`{ "error": "session_expired", "loginUrl": "/bff/login" }`).
-- **Sliding TTL write throttling**: `/api/*` traffic extends `SlidingExpiresAt` only when more than 20% of the sliding window has elapsed. `GET /bff/session?keepAlive=false` never extends sliding expiration.
-
-## UI-only endpoint access policy and exceptions
-
-`BffHost` enforces Fetch Metadata (`Sec-Fetch-*`), `X-CSRF: 1`, `Origin` validation, disabled CORS, and `frame-ancestors 'none'` across the request pipeline ([ADR-0003](adr/0003-ui-only-bff-access-and-exceptions.md)). Non-browser clients (`curl`, bots) cannot be cryptographically distinguished on the open internet, so authenticated endpoints rely on PKCE-minted `HttpOnly` cookies and unauthenticated/guest endpoints rely on strict per-IP rate limiting (plus optional edge bot challenges in production).
-
-| Endpoint | Caller | `X-CSRF: 1` | `Sec-Fetch-*` Policy | Exception rationale |
-| --- | --- | --- | --- | --- |
-| `GET /`, `/*.js`, `/*.css`, SPA routes | Browser top-level navigation | No | Allow `navigate`, `cross-site`, `none` | **Exception 1**: Bookmarks and external deep links must load the static SPA shell; zero session writes or secrets. |
-| `GET /bff/login` | UI `window.location.assign` | No | `same-origin` + `navigate` + `document` | **Exception 2**: Top-level browser navigations cannot attach custom headers; `same-origin` still blocks cross-site login bounces. |
-| `GET /bff/callback` | IdP cross-site `302` redirect | No | Allow `cross-site` + `navigate` + `document` | **Exception 3**: Arrives from external IdP; reads no cookies and performs no token exchange, serving only the static HTML trampoline. |
-| `GET /bff/callback.js` | `<script>` tag in trampoline HTML | No | `same-origin` + `script` | **Exception 4**: Static script loaded by `/bff/callback`; zero secrets. |
-| `POST /bff/backchannel-logout` | IdP server-to-server | No | Exempt (non-browser) | **Exception 5**: Authenticated cryptographically via signed OIDC `logout_token` JWT (JWKS) plus optional IP allowlist. |
-| `POST /bff/callback/complete` | `/bff/callback.js` `fetch()` | **Required** | `same-origin` + `cors\|same-origin` + `empty` | None — locked to UI XHR + `Strict` `__Host-bff_tx`. |
-| `GET /bff/session` | Angular `HttpClient` | **Required** | `same-origin` + `cors\|same-origin` + `empty` | None — blocks address-bar reads and cross-site probing. |
-| `POST /bff/guest` | Angular `HttpClient` | **Required** | `same-origin` + `cors\|same-origin` + `empty` | None — locked to UI XHR + per-IP rate limit. |
-| `POST /bff/logout` | Angular `HttpClient` | **Required** | `same-origin` + `cors\|same-origin` + `empty` | None — locked to UI XHR. |
-| `ANY /api/**` | Angular `HttpClient` | **Required** | `same-origin` + `cors\|same-origin` + `empty` | None — any future native `<img src>` or `<a download>` either fetches as a `Blob` via `HttpClient` or opts in explicitly per route. |
-
-## Downstream API proxying and guest identity
-
-YARP proxies `/api/{**catch-all}` to downstream services (`SampleDownstreamApi` in this repo):
-
-1. **Strip untrusted headers**: Remove incoming `Cookie`, `Authorization`, `X-Bff-*`, and `X-Guest-*` so downstream APIs never see BFF cookies and clients cannot spoof identity.
-2. **Enforce route access policy** (YARP route metadata): `AllowAnonymous`, `GuestOrAuthenticated`, `GuestAutoCreate`, or `AuthenticatedOnly`. Unauthorized calls always receive `401` JSON (`{ "error": "authentication_required", "sessionKind": "guest|anonymous", "loginUrl": "/bff/login" }`) — never `302` redirects.
-3. **Attach upstream credentials**:
-   - `Authenticated`: `Authorization: Bearer <access_token>` + `X-Bff-Session-Kind: authenticated`. Because `BffHost` forwards the user's own OAuth `access_token` (never the `id_token`, which is audienced solely to the BFF client), downstream APIs validate the JWT against the IdP's JWKS and read user-specific claims (`sub`, `tenant_id`, `roles`, `scope`) directly to authorize and filter user-owned resources (such as `/api/ops/assets`). Ensure the IdP maps required user claims and downstream API audience (`aud`) into the `access_token`. For multi-API topologies requiring narrower per-service audiences, `BffHost` can exchange the user's token via RFC 8693 Token Exchange (On-Behalf-Of) before proxying.
-   - `Guest` (via `IGuestDownstreamAuthStrategy`):
-     - `SignedGuestJwt` (default): short-lived (5-minute) asymmetric JWT signed by `BffHost` (`sub: guest_<ulid>`, `actor_type: guest`, `aud: downstream-api`) in `Authorization: Bearer` + `X-Bff-Session-Kind: guest`. Downstream APIs validate both IdP user tokens and BFF guest tokens under separate JWT schemes and filter assets uniformly by verified `sub` + `actor_type`.
-     - `ClientCredentialsWithGuestHeader`: shared, cached app-level OAuth `client_credentials` token (narrow `guest` scope) + `X-Bff-Guest-Id: <guestId>`.
-     - `TrustedHeadersOnly`: `X-Bff-Session-Kind: guest` + `X-Bff-Guest-Id: <guestId>` for private/mTLS-only networks.
-
-## Logout and revocation
-
-- **Interactive logout (`POST /bff/logout`, requires `X-CSRF: 1`)**: Deletes the session from `ISessionStore`, revokes `refresh_token` at the IdP's `revocation_endpoint` (RFC 7009, best effort), removes the `(sub, sid)` index, clears `__Host-bff_session`, and returns `{ "endSessionUrl": "<idp_end_session_url>" | null }`. Angular redirects via `window.location.assign(endSessionUrl)` when RP-Initiated Logout is enabled.
-- **OIDC back-channel logout (`POST /bff/backchannel-logout`)**: Validates the signed `logout_token` JWT (JWKS signature, `iss`, `aud`, `iat`, `events["http://schemas.openid.net/event/backchannel-logout"]`, `sid`/`sub`, and absence of `nonce`), deletes every matching session via the `(sub, sid)` index, and returns `200 OK` with `Cache-Control: no-store`.
-
-## Core C# contracts (`bff/src/BffHost`)
-
-```csharp
-public enum SessionKind
-{
-    Guest,
-    Authenticated
-}
-
-public sealed record TokenSet(
-    string AccessToken,
-    string? RefreshToken,
-    string? IdToken,
-    DateTimeOffset AccessTokenExpiresAt);
-
-public sealed record UserProfile(
-    string Subject,
-    string? Name,
-    string? Email,
-    IReadOnlyList<string> Roles);
-
-public sealed record BffSession(
-    string SessionId,
-    string PublicSessionId,
-    SessionKind Kind,
-    string? GuestId,
-    string? IdpSessionId,
-    UserProfile? User,
-    string? EncryptedTokens,
-    IReadOnlyDictionary<string, string> GuestData,
-    DateTimeOffset CreatedAt,
-    DateTimeOffset LastAccessedAt,
-    DateTimeOffset SlidingExpiresAt,
-    DateTimeOffset AbsoluteExpiresAt);
-
-public sealed record AuthTransaction(
-    string TxId,
-    string CodeVerifier,
-    string Nonce,
-    string ReturnUrl,
-    string? PreviousGuestSessionId,
-    string? PreviousGuestId,
-    DateTimeOffset CreatedAt);
-
-public interface ISessionStore
-{
-    Task<BffSession?> GetAsync(string sessionId, CancellationToken ct);
-    Task SetAsync(BffSession session, CancellationToken ct);
-    Task DeleteAsync(string sessionId, CancellationToken ct);
-    Task IndexIdpSessionAsync(string subject, string? sid, string sessionId, CancellationToken ct);
-    Task<IReadOnlyList<string>> FindByIdpSessionAsync(string subject, string? sid, CancellationToken ct);
-}
-
-public interface IAuthTransactionStore
-{
-    Task SaveAsync(string state, AuthTransaction transaction, TimeSpan ttl, CancellationToken ct);
-    Task<AuthTransaction?> ConsumeAsync(string state, CancellationToken ct);
-}
-
-public interface ISessionRefreshLock
-{
-    Task<IAsyncDisposable> AcquireAsync(string sessionId, CancellationToken ct);
-}
-
-public interface IGuestUpgradeHandler
-{
-    Task OnUpgradeAsync(BffSession guestSession, BffSession authenticatedSession, CancellationToken ct);
-}
-
-public interface IGuestDownstreamAuthStrategy
-{
-    Task ApplyAsync(BffSession guestSession, HttpRequestMessage upstreamRequest, CancellationToken ct);
-}
-```
-
-## Integration with `angular-jig`
-
-### Request pipeline and SPA serving
-
-Middleware order in `BffHost`:
-
-1. **Security headers**: `Content-Security-Policy` (including `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` (`no-referrer` on `/bff/callback`), `Cache-Control: no-store` on `/bff/*` and `/api/*`.
-2. **Rate limiter**: Per-IP sliding-window limits on `POST /bff/guest` and `GET /bff/login`.
-3. **UI-only origin, Fetch Metadata, and CSRF middleware**: Enforces the endpoint policy table above.
-4. **`/bff/*` endpoints**: Session, guest, login, callback trampoline, callback complete, logout, back-channel logout.
-5. **`/api/*` YARP proxy**: Never falls back to `index.html`; always returns JSON on `401`/`403`/`404`.
-6. **SPA hosting**:
-   - **Production**: Serves `dist/angular-jig/browser` (copied to `wwwroot/`), with immutable caching on hashed assets and `no-cache` on `index.html`. Non-`/bff`, non-`/api`, extensionless `GET` requests accepting `text/html` fall back to `index.html`.
-   - **Development**: `BffHost` sits in front on `https://localhost:5001` and proxies SPA requests (including HMR WebSockets) to `ng serve` on `http://localhost:4200`, keeping `__Host-` `SameSite=Strict` cookies and OAuth redirect URIs identical to production.
-
-### Angular architecture (constitution-compliant)
-
-Details and harness compatibility rules live in [ADR-0005](adr/0005-angular-jig-constitution-and-harness-compatibility.md):
-
-- **`src/app/auth/auth-session.service.ts`**: Singleton service owning private writable signals (`#state`, `#justLoggedOut`) and exposing readonly computed signals (`kind`, `isAuthenticated`, `isGuest`, `isAnonymous`, `isStandalone`, `user`, `guestPolicy`). Wired through `provideAppInitializer` in `src/app/app.config.ts`.
-- **`src/app/auth/bff-http.interceptor.ts`**: Functional `HttpInterceptorFn` adding `X-CSRF: 1` to all same-origin `/bff/*` and `/api/*` requests (`GET` and mutations alike), never touching tokens, and syncing session state on `401`.
-- **`src/app/auth/auth.guards.ts`**: Functional `CanActivateFn` guards (`requireAuthenticatedGuard`, `requireGuestOrAuthGuard`). In BFF-hosted mode, `dashboard`, `roster`, `detail/:id`, `missions`, and `threats` allow `GuestOrAuthenticated`; `recruit` and `settings` require `Authenticated` (demonstrating Guest → User PKCE upgrade and return to `/recruit`). In local loopback `standalone` mode (when `serveStatic` runs without `BffHost` during `npm run check:boot`, `check:interaction`, `check:responsive`, and `check:contrast`), guards allow rendering without errors so the untouched `harness/` stays green.
-- **MVVM boundary**: `AppShellViewModel` and feature `*ViewModel`s inject `AuthSessionService`; feature components inject no services and never call `.subscribe()`; presentational components under `src/app/ui/` take signal `input()`s and `output()`s only. Every public ViewModel member is bound by its template so `npm run check:wiring` stays at zero.
-
-## Repository layout inside `angular-jig`
-
-```text
-angular-jig/
-├── docs/
-│   ├── bff-oauth-guest-design.md
-│   └── adr/
-│       ├── README.md
-│       ├── 0001-bff-single-origin-token-isolation.md
-│       ├── 0002-strict-cookies-and-callback-trampoline.md
-│       ├── 0003-ui-only-bff-access-and-exceptions.md
-│       ├── 0004-dual-lazy-eager-guest-sessions-and-upgrade.md
-│       └── 0005-angular-jig-constitution-and-harness-compatibility.md
-├── .github/workflows/
-│   └── bff-security-ci.yml          # Conventional Commits, BFF guardrails, .NET 10 SecurityInvariant tests, Angular gates
-├── bff/
-│   ├── global.json                  # .NET 10 SDK (10.0.100, rollForward: latestFeature)
-│   ├── BffHost.sln
-│   ├── docker-compose.yml           # Local Keycloak (preconfigured realm) + optional Redis
-│   ├── keycloak/
-│   │   └── bff-dev-realm.json
-│   ├── scripts/
-│   │   └── check-bff-security.mjs   # Static security guardrail gate (cookies, CORS, endpoint annotations, token isolation)
-│   ├── src/
-│   │   ├── BffHost/                 # ASP.NET Core (.NET 10) + YARP + /bff/* + SPA host
-│   │   └── SampleDownstreamApi/     # Minimal API (.NET 10) validating User JWT + Guest JWT
-│   └── tests/
-│       └── BffHost.Tests/           # xunit (.NET 10) + WebApplicationFactory + in-process OIDC IdP
-├── src/                             # Existing Angular 22 app (adds src/app/auth/*, src/app/sign-in/*, ViewModel wiring)
-├── libs/                            # Existing vendored spartan/ui primitives
-└── harness/                         # Untouched 28-rule enforcement constitution
-```
+1. `SecurityHeadersMiddleware` generates a fresh 128-bit cryptographic nonce per request (`HttpContext.Items["Bff.CspNonce"]`) and emits `Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{nonce}'; script-src-attr 'none'; style-src-elem 'self' 'nonce-{nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` — **zero `'unsafe-eval'`, zero inline scripts/event handlers, and zero un-nonced `<style>` tags**.
+2. `BffHost` serves `index.html` with `Cache-Control: no-store`, rewriting `<app-root>` to `<app-root ngCspNonce="{nonce}">` and stamping `nonce="{nonce}"` on `<script>` and `<style>` tags in `index.html`.
+3. Angular 22 reads `ngCspNonce` from `<app-root>` automatically and attaches `nonce="{nonce}"` to every runtime `<style>` tag it creates for component styles.
+4. Empirical Chromium testing (`bff/scripts/check-csp-nonces.mjs`) uncovered and resolved three real framework interactions: Angular's production `inlineCritical` emitted `onload="this.media='all'"` (fixed by setting `optimization.styles.inlineCritical: false` in `angular.json`), Zod v4 probed `new Function('')` for JIT compilation (fixed by setting `z.config({ jitless: true })` in the lazy schema files), and SpartanNG/Angular CDK set element-level CSS-variable `style` attributes (explicitly scoped to `style-src-attr 'unsafe-inline'` while keeping `style-src-elem` strictly nonced).
 
 ## Verification strategy
 
-1. **Static BFF security guardrails (`node bff/scripts/check-bff-security.mjs`)**: Mechanically rejects `SameSiteMode.Lax`/`None`, `HttpOnly = false`, `Secure = false`, CORS registration, disabled JWT validation, `unsafe-inline` in `script-src`, direct cookie calls outside `BffCookieService`, any `BffHost` endpoint missing `.RequireUiXhr()` or `.AllowProtocolException(...)`, and any `localStorage`/`sessionStorage`/`document.cookie`/`Authorization` header inside `src/app/auth/`.
-2. **Automated BFF security invariant tests (`dotnet test bff/BffHost.sln --filter "Category=SecurityInvariant"`)**: Uses an in-process OIDC test IdP (real RSA keys, JWKS, `/authorize`, `/token` with real `S256` PKCE verification, signed user JWT `access_token` carrying `sub`/`tenant_id`/`role`/`scope`, `/revoke`, `/endsession`, back-channel logout trigger) and verifies every invariant: `__Host-` + `HttpOnly` + `Secure` + `SameSite=Strict` + `Path=/` on all cookies, callback trampoline + `POST /bff/callback/complete`, PKCE mismatch rejection, Login CSRF rejection, open-redirect rejection, `Sec-Fetch-*` and `X-CSRF: 1` enforcement (including on `GET /bff/session` and `GET /api/*`) plus the five documented exceptions, session rotation and `IGuestUpgradeHandler` on Guest → User upgrade, single-flight refresh under 10 concurrent requests, refresh failure clearing cookie with `401` JSON, lazy vs. eager guest policy, `AutoCreateOnApiWrite`, `409 Conflict` downgrade guard, cookie stripping + user claim forwarding to downstream APIs, and back-channel logout.
-3. **Existing `angular-jig` constitution gates**: `npm run lint`, `npm test`, `npm run build`, `npm run check:boot`, `npm run check:interaction`, `npm run check:responsive`, `npm run check:contrast`, and `npm run check:wiring` must all pass with zero modifications to `harness/`.
-4. **CI enforcement (`.github/workflows/bff-security-ci.yml`)**: Runs Conventional Commits validation, `check-bff-security.mjs`, Release `.NET 10` `SecurityInvariant` tests, and all Angular constitution and browser gates on every pull request.
+1. **Static BFF security guardrails (`node bff/scripts/check-bff-security.mjs`)**: Mechanically rejects `SameSiteMode.Lax`/`None`, `HttpOnly = false`, `Secure = false`, CORS registration, disabled JWT validation, any `'unsafe-inline'` or `'unsafe-eval'` in CSP strings, `id_token_hint`, `X-Bff-Guest-Id`, direct cookie calls outside `BffCookieService`, any `BffHost` endpoint missing `.RequireUiXhr()` or `.AllowProtocolException(...)`, and any `localStorage`/`sessionStorage`/`document.cookie`/`Authorization` header inside `src/app/auth/`.
+2. **Automated BFF security invariant tests (`dotnet test bff/BffHost.sln --filter "Category=SecurityInvariant"`)**: Verifies hashed session keys, per-session Data Protection purposes, per-transaction `__Host-bff_tx_{txKey}` multi-tab login, duplicate cookie rejection, pre-routing path-trick rejection (`%2F`, `%5C`, `..`, `//`), outbound `Set-Cookie` stripping, inbound `Forwarded` stripping, zero `id_token_hint` on logout, guest cookie re-check on upgrade, re-login session rotation without cross-user merge, `alg` allowlist, back-channel logout `jti` replay rejection, `GET` `Origin` validation, strict `returnUrl` validation, HSTS, untouched-guest TTL, global guest/tx caps, and per-request CSP nonce stamping.
+3. **Angular constitution + real browser CSP nonce verification**: All 28 house rules (`npm run lint`, `npm run count`, `npm run check:wiring`, `npm run check:contrast`, `npm test`, `npm run build`, `check:boot`, `check:interaction`, `check:responsive`) plus Playwright verification against `BffHost` serving `dist/angular-jig/browser` confirming zero `securitypolicyviolation` events under strict nonced CSP.
+
+## Follow-up roadmap (Section B — tracked in GitHub issue)
+
+The following production-scale capabilities are documented here and tracked as a dedicated follow-up issue rather than bundled into PR #8:
+
+1. **Trusted Types (`require-trusted-types-for 'script'`) & SRI audit**: Validate `@ng-icons/core`, `@spartan-ng/brain`, and Angular CDK under Trusted Types enforcement, adding an audited DOMPurify/Angular Trusted Types policy if SVG icon injection requires it.
+2. **Per-audience downstream tokens (RFC 8693 Token Exchange / OBO)**: Add per-cluster target `Audience` metadata to allowlisted YARP clusters and cache `(sessionKeyHash, audience) → accessToken` so a compromised downstream API cannot replay a token against sibling APIs.
+3. **SignalR WebSockets (`/hubs/*`) & single-use download tickets (`POST /bff/download-ticket`)**: Implement WebSocket upgrade guard (`Origin`, `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: websocket`, WebSockets-only transport, live session re-checks and disconnect on logout) and 30-second single-use session-bound download URLs.
+4. **AKS multi-pod production infrastructure**: Distributed Redis `ISessionStore`, `IAuthTransactionStore`, `ISessionRefreshLock`, and `jti` replay cache; shared Data Protection key ring in Azure Blob Storage protected by Azure Key Vault; `private_key_jwt` OIDC client authentication; `ForwardedHeaders` configured with known AKS/Front Door proxy CIDRs; and Azure Front Door / CDN `no-store` bypass rules.

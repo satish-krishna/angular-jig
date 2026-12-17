@@ -1,61 +1,47 @@
-# ADR-0004: Unified Guest and Authenticated Sessions Supporting Lazy and Eager Creation
+# ADR-0004: Unified Guest and Authenticated Sessions with Bounded Allocation and Signed Guest JWTs
 
-Status: Proposed
+Status: Proposed (v2 hardened)
 Date: 2026-12-17
 
 ## Context
 
-`angular-jig` must support unauthenticated guest visitors alongside OAuth PKCE authenticated users under the same BFF, with two competing product ergonomics:
+`angular-jig` supports both lazy and eager guest sessions alongside interactive OAuth PKCE authenticated sessions under one BFF. Review of v1 surfaced four concrete risks to close before production:
 
-- **Lazy guest sessions**: Visitors browse public views anonymously with zero backend state until they explicitly choose "Continue as Guest" or perform a state-creating guest action (such as saving preferences or notes).
-- **Eager guest sessions**: Visitors automatically receive a guest session as soon as the SPA boots so every interaction has a stable `guestId` from the first screen.
-
-Supporting both carelessly creates two well-known pitfalls:
-
-1. Minting a guest session inside `GET /` or `GET /bff/session` violates safe HTTP `GET` semantics and allows bots, link unfurlers, and health probes to exhaust the backend session store.
-2. Reusing the guest `sessionId` when the visitor later signs in creates a session fixation vulnerability, and failing to handle downstream API auth cleanly for guests tempts teams into either opening APIs completely anonymously or triggering unwanted interactive logins.
+1. **Eager guest sessions are not "bot-safe" against headless browsers**: Requiring JS (`POST /bff/guest`) filters simple crawlers and health probes, not Playwright/Puppeteer bots that execute Angular's boot initializer. Allocation therefore requires hard bounds.
+2. **Unsigned `X-Bff-Guest-Id` headers are weak assertions**: Relying on a plain header (`TrustedHeadersOnly` or `ClientCredentialsWithGuestHeader` + `X-Bff-Guest-Id`) leaves downstream APIs trusting an unsigned header if network isolation ever slips.
+3. **Guest data poisoning on shared devices**: Merging `prevGuestId` solely from `AuthTransaction` without re-checking the browser's current guest cookie and validating merged fields lets attacker-seeded guest state slip into another user's account.
+4. **Re-login on an already-authenticated session**: Must always rotate `sessionId` and delete the previous authenticated session without ever merging state between two human user identities.
 
 ## Decision
 
-Model `Anonymous`, `Guest`, and `Authenticated` under one `ISessionStore` and one read-only/explicit-mint protocol that supports **both** `Lazy` and `Eager` guest modes via configuration (`BffOptions.Guest`):
-
-1. **`GET` never allocates a session**: Static assets, SPA routes, and `GET /bff/session` are strictly read-only. When no valid cookie exists, `GET /bff/session` returns `{ "kind": "anonymous", "guestPolicy": { "enabled": true, "mode": "lazy|eager", "autoCreateOnApiWrite": true }, "loginUrl": "/bff/login" }` with zero store writes.
-2. **One explicit minting endpoint (`POST /bff/guest`)**:
-   - Protected by `X-CSRF: 1`, `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty`, and per-IP rate limiting ([ADR-0003](0003-ui-only-bff-access-and-exceptions.md)).
-   - Returns `201 Created` + sets `SameSite=Strict` `__Host-bff_session` when `Anonymous`.
-   - Is idempotent (`200 OK`) when already `Guest`.
-   - Returns **`409 Conflict`** when already `Authenticated` so a bug or race condition can never silently downgrade a signed-in user to a guest.
-3. **How `Eager` and `Lazy` modes operate on the same protocol**:
-   - **`Eager` mode**: During `provideAppInitializer`, `AuthSessionService` reads `GET /bff/session`; seeing `kind === "anonymous"` and `guestPolicy.mode === "eager"` (and not immediately after an explicit user logout), it calls `POST /bff/guest`. Only real browsers executing JavaScript allocate guest sessions.
-   - **`Lazy` mode**: The SPA renders in `anonymous` state. A guest session is minted only when the user clicks "Continue as Guest" (`POST /bff/guest`) or when `AutoCreateOnApiWrite` is enabled and the user sends a mutating request (`POST`/`PUT`/`PATCH`) to a YARP route tagged `GuestAutoCreate` (in which case `BffHost` mints the guest session before forwarding and attaches `Set-Cookie: __Host-bff_session=...` to the response).
-4. **Post-logout behavior in `Eager` mode**: After explicit logout (`POST /bff/logout`), Angular navigates to a signed-out state and sets an in-memory `#justLoggedOut` guard instead of immediately minting a new guest session, giving the user a clear choice to sign back in or continue as guest.
-5. **Guest → Authenticated upgrade with mandatory session rotation**:
-   - `GET /bff/login` captures `PreviousGuestSessionId` and `PreviousGuestId` inside the server-side `AuthTransaction`.
-   - On `POST /bff/callback/complete`, `BffHost` always generates a **brand-new** 256-bit `sessionId`, persists the encrypted `Authenticated` session, invokes `IGuestUpgradeHandler.OnUpgradeAsync(guestSession, authenticatedSession, ct)` to migrate guest data (such as settings/drafts) to the user's `sub`, and deletes the old guest session immediately.
-   - If `IGuestUpgradeHandler` fails, `BffHost` logs the failure and exposes `guestUpgradeStatus: "failed"` on `/bff/session` rather than locking the user out of login.
-6. **Pluggable downstream guest authentication (`IGuestDownstreamAuthStrategy`)**:
-   - Guests never trigger interactive login or receive a user token.
-   - Default (`SignedGuestJwt`): `BffHost` mints a short-lived (5-minute) asymmetric JWT signed with `BffHost`'s internal signing key (`sub: guest_<ulid>`, `actor_type: guest`, `aud: downstream-api`) so downstream APIs validate both IdP user tokens and BFF guest tokens cryptographically via standard JWT bearer middleware with distinct authorization policies.
-   - Optional (`ClientCredentialsWithGuestHeader`): `BffHost` caches one shared app-level OAuth `client_credentials` token (narrow `guest` scope — never one token per guest) and sends `Authorization: Bearer <app_token>` + `X-Bff-Guest-Id: <guestId>`.
-   - Optional (`TrustedHeadersOnly`): `X-Bff-Session-Kind: guest` + `X-Bff-Guest-Id: <guestId>` strictly for isolated/mTLS internal networks.
+1. **Read-only `GET` + bounded `POST /bff/guest` for both `Lazy` and `Eager` modes**:
+   - `GET /`, static assets, and `GET /bff/session` never allocate sessions.
+   - `POST /bff/guest` (guarded XHR) returns `201 Created` when anonymous, `200 OK` (idempotent) when already guest, and `409 Conflict` when already authenticated.
+   - **Allocation bounds**: IPv4 / IPv6 `/64` rate limits on `POST /bff/guest` and `GET /bff/login`; global caps on live guest sessions (`MaxLiveGuestSessions`) and pending `AuthTransaction` records (`MaxPendingAuthTransactions`, 10-minute TTL); 128-bit minimum random guest IDs (`guest_<base64url>`).
+   - **Short untouched-guest TTL**: A newly minted guest session starts with a short idle TTL (default 30 minutes) and extends to the full guest sliding window (default 24 hours, capped at 7 days absolute) only on its first write (`HasWritten = true`).
+2. **Signed Guest JWT only (no unsigned guest header variant)**:
+   - Downstream APIs **always** identify guests via a short-lived (5-minute) asymmetric JWT signed by `BffHost`'s internal signing key (`sub: guest_<id>`, `actor_type: guest`, dedicated `iss` and `aud`).
+   - `TrustedHeadersOnly`, `ClientCredentialsWithGuestHeader`, and the unsigned `X-Bff-Guest-Id` header are removed.
+3. **Hardened Guest → Authenticated upgrade and re-login rotation**:
+   - Every successful login mints a new 256-bit `sessionId` and deletes the previous session (whether guest or previously authenticated). Two authenticated user identities are **never** merged.
+   - When upgrading from a guest session, `POST /bff/callback/complete` re-checks in constant time that the browser's current `__Host-bff_session` cookie still equals `transaction.PreviousGuestSessionId`. If it does not match (or is absent), the merge is skipped.
+   - `IGuestUpgradeHandler` implementations must treat all guest data as untrusted input and apply the exact same schema validation and quotas as direct user writes.
 
 ## Consequences
 
 ### Positive
 
-- Switching between `Lazy` and `Eager` guest creation is a single BFF configuration change (`GuestSessionMode`) with zero frontend code changes.
-- Crawlers, health probes, and static asset fetches never create sessions even in `Eager` mode.
-- Session fixation on Guest → User upgrade is structurally impossible because the session ID is always rotated and the old guest record is deleted.
-- Downstream APIs can distinguish `guest` vs `authenticated` actors cryptographically without trusting spoofable plain headers.
+- Headless-browser floods cannot exhaust memory/Redis because guest sessions and pending login transactions are globally capped, rate-limited per `/64`, and aggressively expired when untouched.
+- Downstream APIs verify every caller (human user or guest) cryptographically via JWT signatures, issuers, and audiences — zero unsigned identity headers.
+- Shared-device guest poisoning and cross-user session mixing are structurally blocked.
 
 ### Negative
 
-- `Eager` mode adds one extra same-origin `POST /bff/guest` round trip on the very first visit for a brand-new browser (zero extra round trips once the cookie exists).
-- `SignedGuestJwt` requires downstream APIs (such as `SampleDownstreamApi`) to configure a second JWT validation scheme or issuer/signing key for BFF-issued guest tokens alongside the IdP's JWKS.
+- If a browser clears or replaces its guest cookie mid-login, guest data will not be merged (safe fail-closed behavior).
+- Downstream APIs must validate the BFF's guest JWT signing key alongside the IdP's JWKS.
 
 ## Rejected alternatives
 
-- **Creating guest sessions on `GET /` or `GET /bff/session`**: Violates safe-GET semantics and creates an unauthenticated session-store exhaustion vector for crawlers and probes.
-- **Mutating an existing guest session in place on login (keeping the same `sessionId`)**: Classic session fixation flaw; an attacker who planted or observed a guest session would inherit the authenticated session.
-- **Issuing one OAuth `client_credentials` token per guest user**: Hammers the IdP token endpoint and provides no per-guest identity (`client_credentials` tokens identify the BFF application, not individual guests).
-- **Allowing `POST /bff/guest` to overwrite an authenticated session**: Risks accidental session loss or forced downgrade from a stray UI call.
+- **Unsigned `X-Bff-Guest-Id` header or shared `client_credentials` token for guests**: Weakens downstream zero-trust identity to an unsigned header assertion.
+- **24-hour TTL on untouched guest sessions**: Amplifies memory/Redis pressure from eager-mode drive-by visitors and headless bots.
+- **Merging guest data without re-verifying the current cookie**: Allows stale or shared-device guest data to merge into an unrelated user's login.

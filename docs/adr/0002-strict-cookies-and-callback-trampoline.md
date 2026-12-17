@@ -1,49 +1,47 @@
-# ADR-0002: 100% `SameSite=Strict` `__Host-` Cookies with Same-Origin Callback Trampoline
+# ADR-0002: 100% `SameSite=Strict` `__Host-` Cookies with Per-Transaction Callback Trampoline
 
-Status: Proposed
+Status: Proposed (v2 hardened)
 Date: 2026-12-17
 
 ## Context
 
-In a BFF architecture, cookies are the sole browser-held credential. Two standard browser mechanics create tension when enforcing `SameSite=Strict` on every cookie:
+In a BFF architecture, cookies are the sole browser-held credential. Enforcing `SameSite=Strict` on every cookie introduces three subtleties:
 
-1. **External deep links**: When a user clicks a link from Slack, email, or a bookmark to `https://app.example.com/missions/42`, browsers treat that top-level navigation as cross-site and omit `SameSite=Strict` cookies on the initial `GET`.
-2. **OAuth 2.0 / OIDC callback redirects**: After interactive login, the external IdP redirects `302` back to `https://app.example.com/bff/callback?code=...&state=...`. Because the redirect originates from a cross-site IdP, browsers omit `SameSite=Strict` cookies on that `GET` request — including the OAuth transaction cookie (`__Host-bff_tx`) used to prevent Login CSRF.
-
-Many BFF implementations resolve this by setting `SameSite=Lax` on the session cookie, the OAuth transaction cookie, or both. We explicitly require strict cookies everywhere with zero `SameSite=Lax` or `SameSite=None` cookies on the origin.
+1. **External deep links**: Top-level cross-site `GET` navigations omit `SameSite=Strict` cookies.
+2. **OAuth 2.0 / OIDC callback redirects**: The IdP's cross-site `302` redirect to `/bff/callback` omits `SameSite=Strict` cookies, including the transaction cookie that defeats Login CSRF.
+3. **Concurrent multi-tab login and duplicate cookies**: A single fixed transaction cookie name (`__Host-bff_tx`) causes two tabs logging in simultaneously to overwrite each other, and default cookie parsers silently pick one value if a request arrives with duplicate cookie names (for instance from subdomain cookie-jar manipulation).
 
 ## Decision
 
-Enforce `__Host-` + `HttpOnly; Secure; SameSite=Strict; Path=/` (and no `Domain` attribute) on **every** cookie issued by `BffHost`:
+Enforce `__Host-` + `HttpOnly; Secure; SameSite=Strict; Path=/` (and no `Domain` attribute) on **every** cookie issued by `BffHost`, with per-transaction names and strict duplicate rejection:
 
-1. **`__Host-bff_session`**: `HttpOnly; Secure; SameSite=Strict; Path=/`. Carries the opaque 256-bit `sessionId`.
-2. **`__Host-bff_tx`**: `HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=600`. Carries the opaque `txId` binding the initiating browser to the OAuth authorization transaction. Note that RFC 6265bis requires `Path=/` for any `__Host-` prefixed cookie (narrower paths cause browsers to reject the cookie).
-3. **External deep links rely on the static SPA shell**: Because `BffHost` serves unauthenticated static `index.html` on `GET /missions/42`, the missing cookie on the initial cross-site navigation is harmless. Once Angular boots inside the BFF's own origin, its `provideAppInitializer` fires a **same-origin** `GET /bff/session` request — on which the browser automatically attaches `SameSite=Strict` `__Host-bff_session`.
-4. **Same-origin callback trampoline for OAuth login**:
-   - `GET /bff/login` is initiated by Angular as a same-origin navigation, so the browser sends any existing `SameSite=Strict` guest `__Host-bff_session` (allowing `BffHost` to capture `PreviousGuestSessionId` in `AuthTransaction` before redirecting to the IdP) and stores `SameSite=Strict` `__Host-bff_tx`.
-   - `GET /bff/callback?code=...&state=...` arrives cross-site with no `Strict` cookies. It performs **no** cookie reads and **no** token exchange. Instead it responds `200 OK` with a minimal static HTML page (`Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`) that loads `/bff/callback.js`.
-   - `/bff/callback.js` executes inside the BFF's own origin, reads `code`, `state`, and `error` from `window.location.search`, and sends a same-origin `POST /bff/callback/complete` with `X-CSRF: 1`. Because the top-level document now belongs to the BFF origin, the browser attaches `SameSite=Strict` `__Host-bff_tx`.
-   - `POST /bff/callback/complete` verifies `__Host-bff_tx` in constant time, atomically consumes `AuthTransaction`, exchanges `code + code_verifier` with the IdP, validates `id_token` + `nonce`, rotates `sessionId`, sets `SameSite=Strict` `__Host-bff_session`, clears `__Host-bff_tx`, and returns `{ "redirectTo": returnUrl }`.
-   - `/bff/callback.js` finishes with `window.location.replace(redirectTo)`, scrubbing `?code=...&state=...` from browser history.
+1. **Session cookie (`__Host-bff_session`)**: `HttpOnly; Secure; SameSite=Strict; Path=/`. Carries the opaque 256-bit `sessionId`.
+2. **Per-transaction OAuth cookie (`__Host-bff_tx_{txKey}`)**: `HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=600`. Each `GET /bff/login` generates a short non-secret `txKey` stored inside `AuthTransaction` (keyed by `state`) so parallel logins in multiple tabs never overwrite each other.
+3. **Exact-name cookie parsing with duplicate rejection**: `BffCookieService` inspects raw `Cookie` request headers directly and rejects any request carrying duplicate `__Host-bff_session` or `__Host-bff_tx_*` entries (`400 Bad Request`).
+4. **External deep links rely on the static SPA shell**: Cross-site `GET /missions/42` loads static `index.html` without needing a cookie; once Angular boots on the BFF origin, its same-origin `GET /bff/session` call carries `SameSite=Strict` `__Host-bff_session`.
+5. **Same-origin callback trampoline (`GET /bff/callback` → `/bff/callback.js` → `POST /bff/callback/complete`)**:
+   - `GET /bff/login` is a same-origin navigation that captures `PreviousSessionId` (and `PreviousGuestId` if guest), creates `AuthTransaction` (10-minute TTL, global cap enforced), sets `__Host-bff_tx_{txKey}`, and redirects to the IdP.
+   - `GET /bff/callback?code=...&state=...` arrives cross-site with no `Strict` cookies. It reads no cookies, writes nothing from the query string into the DOM (including `error` / `error_description`), and returns a static HTML page with `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` loading `/bff/callback.js`. Query strings on `/bff/callback` are scrubbed from access and telemetry logs.
+   - `/bff/callback.js` runs in the BFF origin and sends `POST /bff/callback/complete` (`X-CSRF: 1`, `{ code, state, iss, error, errorDescription }`), attaching `__Host-bff_tx_{txKey}` (`SameSite=Strict`).
+   - `POST /bff/callback/complete` atomically consumes `AuthTransaction` (any attempt with a given `state` consumes it), verifies `__Host-bff_tx_{txKey}` in constant time, exchanges `code + code_verifier` with client authentication, validates `id_token` (asymmetric `alg` allowlist, `iss`, `aud`, `exp`, `nonce`) and RFC 9207 `iss`, rotates `sessionId` (deleting any previous guest or authenticated session), sets `__Host-bff_session`, clears `__Host-bff_tx_{txKey}`, and returns the stored `returnUrl`.
+   - `/bff/callback.js` resolves `new URL(returnUrl, location.origin)` and calls `window.location.replace(...)` only when the resolved origin matches `location.origin`, scrubbing `?code&state` from browser history.
 
 ## Consequences
 
 ### Positive
 
-- Zero `SameSite=Lax` or `SameSite=None` cookies exist anywhere on the origin, providing the strongest cookie-level CSRF posture browsers support.
-- The `__Host-` prefix prevents sibling subdomains from reading or planting session or transaction cookies.
-- External deep links into `angular-jig` remain seamlessly authenticated on load.
-- Using an external `/bff/callback.js` requires zero `unsafe-inline` in CSP and keeps authorization codes out of browser history via `window.location.replace`.
+- Zero `SameSite=Lax` or `SameSite=None` cookies exist anywhere on the origin.
+- Multi-tab concurrent logins succeed independently without clobbering transaction cookies.
+- Duplicate cookie-name injection is rejected deterministically before session lookup.
+- Authorization codes never appear in browser history, `Referer` headers, DOM output, or access logs.
 
 ### Negative
 
-- Interactive login adds one extra local round trip (`GET /bff/callback` → `POST /bff/callback/complete`), typically a few milliseconds on the same origin.
-- Browser-level Playwright tests (across two distinct origins such as `https://idp.localhost` and `https://app.localhost`) are required to verify the real browser `SameSite=Strict` stripping and trampoline attachment behavior beyond HTTP-client unit tests.
-- Local development must run `BffHost` over HTTPS (using the ASP.NET Core dev certificate) because browsers reject `__Host-` + `Secure` cookies on plain HTTP (except `localhost` in some engines, which should not be relied on inconsistently).
+- Adds one local same-origin round trip (`GET /bff/callback` → `POST /bff/callback/complete`) on login.
+- Sibling subdomains can still evict cookies by overflowing the browser's cookie jar (which causes logout, never privilege escalation).
 
 ## Rejected alternatives
 
-- **`SameSite=Lax` on `__Host-bff_session`**: Common in server-rendered apps for external deep links, but unnecessary when serving a static-shell SPA that queries `/bff/session` from its own origin after boot.
-- **`SameSite=Lax` on `__Host-bff_tx` only**: Simpler single-hop callback, but violates the requirement for strictly `SameSite=Strict` cookies everywhere and leaves the callback query string in browser history unless an extra redirect is added.
-- **Dropping `__Host-bff_tx` and relying only on server-side `state`**: Vulnerable to Login CSRF, where an attacker forces a victim's browser to visit `/bff/callback?code=<attacker_code>&state=<attacker_state>` and log into the attacker's account.
-- **Using `<meta http-equiv="refresh">` or server-side `302` from `/bff/callback`**: A `302` redirect chain from a cross-site initiator retains cross-site context so browsers still withhold `SameSite=Strict` cookies, and puts `code`/`state` in a second URL; a `200 OK` HTML page issuing a same-origin `POST` cleanly establishes same-origin context and moves `code`/`state` into the JSON body.
+- **Single shared `__Host-bff_tx` cookie**: Breaks when a user opens two login tabs simultaneously.
+- **Weakening `__Host-bff_tx` or `__Host-bff_session` to `SameSite=Lax`**: Unnecessary when serving a static SPA shell with a same-origin callback trampoline.
+- **Rendering `error` / `error_description` from `/bff/callback` into HTML**: Introduces DOM/reflected XSS risk on an unauthenticated callback page.
