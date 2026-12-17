@@ -219,9 +219,9 @@ YARP proxies `/api/{**catch-all}` to downstream services (`SampleDownstreamApi` 
 1. **Strip untrusted headers**: Remove incoming `Cookie`, `Authorization`, `X-Bff-*`, and `X-Guest-*` so downstream APIs never see BFF cookies and clients cannot spoof identity.
 2. **Enforce route access policy** (YARP route metadata): `AllowAnonymous`, `GuestOrAuthenticated`, `GuestAutoCreate`, or `AuthenticatedOnly`. Unauthorized calls always receive `401` JSON (`{ "error": "authentication_required", "sessionKind": "guest|anonymous", "loginUrl": "/bff/login" }`) — never `302` redirects.
 3. **Attach upstream credentials**:
-   - `Authenticated`: `Authorization: Bearer <access_token>` + `X-Bff-Session-Kind: authenticated`.
+   - `Authenticated`: `Authorization: Bearer <access_token>` + `X-Bff-Session-Kind: authenticated`. Because `BffHost` forwards the user's own OAuth `access_token` (never the `id_token`, which is audienced solely to the BFF client), downstream APIs validate the JWT against the IdP's JWKS and read user-specific claims (`sub`, `tenant_id`, `roles`, `scope`) directly to authorize and filter user-owned resources (such as `/api/ops/assets`). Ensure the IdP maps required user claims and downstream API audience (`aud`) into the `access_token`. For multi-API topologies requiring narrower per-service audiences, `BffHost` can exchange the user's token via RFC 8693 Token Exchange (On-Behalf-Of) before proxying.
    - `Guest` (via `IGuestDownstreamAuthStrategy`):
-     - `SignedGuestJwt` (default): short-lived (5-minute) asymmetric JWT signed by `BffHost` (`sub: guest_<ulid>`, `actor_type: guest`, `aud: downstream-api`) in `Authorization: Bearer` + `X-Bff-Session-Kind: guest`.
+     - `SignedGuestJwt` (default): short-lived (5-minute) asymmetric JWT signed by `BffHost` (`sub: guest_<ulid>`, `actor_type: guest`, `aud: downstream-api`) in `Authorization: Bearer` + `X-Bff-Session-Kind: guest`. Downstream APIs validate both IdP user tokens and BFF guest tokens under separate JWT schemes and filter assets uniformly by verified `sub` + `actor_type`.
      - `ClientCredentialsWithGuestHeader`: shared, cached app-level OAuth `client_credentials` token (narrow `guest` scope) + `X-Bff-Guest-Id: <guestId>`.
      - `TrustedHeadersOnly`: `X-Bff-Session-Kind: guest` + `X-Bff-Guest-Id: <guestId>` for private/mTLS-only networks.
 
@@ -342,24 +342,29 @@ angular-jig/
 │       ├── 0003-ui-only-bff-access-and-exceptions.md
 │       ├── 0004-dual-lazy-eager-guest-sessions-and-upgrade.md
 │       └── 0005-angular-jig-constitution-and-harness-compatibility.md
+├── .github/workflows/
+│   └── bff-security-ci.yml          # Conventional Commits, BFF guardrails, .NET 10 SecurityInvariant tests, Angular gates
 ├── bff/
 │   ├── global.json                  # .NET 10 SDK (10.0.100, rollForward: latestFeature)
 │   ├── BffHost.sln
 │   ├── docker-compose.yml           # Local Keycloak (preconfigured realm) + optional Redis
 │   ├── keycloak/
 │   │   └── bff-dev-realm.json
+│   ├── scripts/
+│   │   └── check-bff-security.mjs   # Static security guardrail gate (cookies, CORS, endpoint annotations, token isolation)
 │   ├── src/
 │   │   ├── BffHost/                 # ASP.NET Core (.NET 10) + YARP + /bff/* + SPA host
 │   │   └── SampleDownstreamApi/     # Minimal API (.NET 10) validating User JWT + Guest JWT
 │   └── tests/
 │       └── BffHost.Tests/           # xunit (.NET 10) + WebApplicationFactory + in-process OIDC IdP
-├── src/                             # Existing Angular 22 app (adds src/app/auth/* + ViewModel wiring)
+├── src/                             # Existing Angular 22 app (adds src/app/auth/*, src/app/sign-in/*, ViewModel wiring)
 ├── libs/                            # Existing vendored spartan/ui primitives
 └── harness/                         # Untouched 28-rule enforcement constitution
 ```
 
 ## Verification strategy
 
-1. **Automated BFF integration tests (`dotnet test bff/BffHost.sln`)**: Uses an in-process OIDC test IdP (real RSA keys, JWKS, `/authorize`, `/token` with real `S256` PKCE verification, `/revoke`, `/endsession`, back-channel logout trigger) and verifies every invariant: `__Host-` + `HttpOnly` + `Secure` + `SameSite=Strict` + `Path=/` on all cookies, callback trampoline + `POST /bff/callback/complete`, PKCE mismatch rejection, Login CSRF rejection, open-redirect rejection, `Sec-Fetch-*` and `X-CSRF: 1` enforcement (including on `GET /bff/session` and `GET /api/*`) plus the five documented exceptions, session rotation and `IGuestUpgradeHandler` on Guest → User upgrade, single-flight refresh under 10 concurrent requests, refresh failure clearing cookie with `401` JSON, lazy vs. eager guest policy, `AutoCreateOnApiWrite`, `409 Conflict` downgrade guard, cookie stripping before downstream API, and back-channel logout.
-2. **Existing `angular-jig` constitution gates**: `npm run lint`, `npm test`, `npm run build`, `npm run check:boot`, `npm run check:interaction`, `npm run check:responsive`, `npm run check:contrast`, and `npm run check:wiring` must all pass with zero modifications to `harness/`.
-3. **End-to-end browser tests (Playwright + `bff/docker-compose.yml` Keycloak)**: Validates real cross-origin browser behavior (`https://idp.localhost` → `https://app.localhost`), proving `SameSite=Strict` cookies survive external deep links and complete OAuth PKCE via `/bff/callback` → `POST /bff/callback/complete`.
+1. **Static BFF security guardrails (`node bff/scripts/check-bff-security.mjs`)**: Mechanically rejects `SameSiteMode.Lax`/`None`, `HttpOnly = false`, `Secure = false`, CORS registration, disabled JWT validation, `unsafe-inline` in `script-src`, direct cookie calls outside `BffCookieService`, any `BffHost` endpoint missing `.RequireUiXhr()` or `.AllowProtocolException(...)`, and any `localStorage`/`sessionStorage`/`document.cookie`/`Authorization` header inside `src/app/auth/`.
+2. **Automated BFF security invariant tests (`dotnet test bff/BffHost.sln --filter "Category=SecurityInvariant"`)**: Uses an in-process OIDC test IdP (real RSA keys, JWKS, `/authorize`, `/token` with real `S256` PKCE verification, signed user JWT `access_token` carrying `sub`/`tenant_id`/`role`/`scope`, `/revoke`, `/endsession`, back-channel logout trigger) and verifies every invariant: `__Host-` + `HttpOnly` + `Secure` + `SameSite=Strict` + `Path=/` on all cookies, callback trampoline + `POST /bff/callback/complete`, PKCE mismatch rejection, Login CSRF rejection, open-redirect rejection, `Sec-Fetch-*` and `X-CSRF: 1` enforcement (including on `GET /bff/session` and `GET /api/*`) plus the five documented exceptions, session rotation and `IGuestUpgradeHandler` on Guest → User upgrade, single-flight refresh under 10 concurrent requests, refresh failure clearing cookie with `401` JSON, lazy vs. eager guest policy, `AutoCreateOnApiWrite`, `409 Conflict` downgrade guard, cookie stripping + user claim forwarding to downstream APIs, and back-channel logout.
+3. **Existing `angular-jig` constitution gates**: `npm run lint`, `npm test`, `npm run build`, `npm run check:boot`, `npm run check:interaction`, `npm run check:responsive`, `npm run check:contrast`, and `npm run check:wiring` must all pass with zero modifications to `harness/`.
+4. **CI enforcement (`.github/workflows/bff-security-ci.yml`)**: Runs Conventional Commits validation, `check-bff-security.mjs`, Release `.NET 10` `SecurityInvariant` tests, and all Angular constitution and browser gates on every pull request.
