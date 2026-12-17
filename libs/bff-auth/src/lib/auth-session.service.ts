@@ -7,7 +7,6 @@ import type {
   BffSessionResponse,
   SessionItem,
   SessionItemDeleteResult,
-  SessionItemWriteMode,
   SessionItemWriteResult,
 } from './bff-auth.models';
 
@@ -249,7 +248,6 @@ export class AuthSessionService {
   async setSessionItem(
     key: string,
     value: string,
-    mode?: SessionItemWriteMode,
   ): Promise<SessionItemWriteResult> {
     if (!this.view?.fetch) {
       return { ok: false, status: 'error', error: 'fetch_unavailable' };
@@ -266,7 +264,7 @@ export class AuthSessionService {
             Accept: 'application/json',
             [this.config.csrfHeaderName]: this.config.csrfHeaderValue,
           },
-          body: JSON.stringify(mode ? { value, mode } : { value }),
+          body: JSON.stringify({ value }),
         },
       );
 

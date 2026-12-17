@@ -6,7 +6,8 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 
 var idpAuthority = builder.Configuration["Auth:IdpAuthority"] ?? "http://localhost:8080/realms/bff-dev";
-var idpAudience = builder.Configuration["Auth:IdpAudience"] ?? "angular-jig-bff";
+var idpAudience = builder.Configuration["Auth:IdpAudience"] ?? "angular-jig-downstream-api";
+var allowedAzp = builder.Configuration["Auth:AllowedAzp"] ?? "angular-jig-bff";
 var guestIssuer = builder.Configuration["Auth:GuestJwtIssuer"] ?? "https://angular-jig.bff.internal";
 var guestAudience = builder.Configuration["Auth:GuestJwtAudience"] ?? "angular-jig-downstream-api";
 var requireHttps = builder.Configuration.GetValue("Auth:RequireHttpsMetadata", false);
@@ -22,8 +23,34 @@ builder.Services
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
-            ValidateAudience = false, // Keycloak access tokens often target account/client aud
+            ValidateAudience = true,
+            ValidAudience = idpAudience,
             ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            RoleClaimType = "roles",
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = ctx =>
+            {
+                var azp = ctx.Principal?.FindFirst("azp")?.Value;
+                if (!string.IsNullOrEmpty(allowedAzp)
+                    && !string.Equals(azp, allowedAzp, StringComparison.Ordinal))
+                {
+                    ctx.Fail("Access token 'azp' does not match expected BFF client.");
+                    return Task.CompletedTask;
+                }
+
+                // Reject machine-only client_credentials tokens on interactive user endpoints.
+                var grantType = ctx.Principal?.FindFirst("gty")?.Value;
+                if (string.Equals(grantType, "client-credentials", StringComparison.OrdinalIgnoreCase)
+                    || string.IsNullOrWhiteSpace(ctx.Principal?.FindFirst("sub")?.Value))
+                {
+                    ctx.Fail("Interactive user subject required.");
+                }
+
+                return Task.CompletedTask;
+            },
         };
     })
     .AddJwtBearer("GuestBearer", options =>
@@ -52,6 +79,12 @@ builder.Services.AddAuthorizationBuilder()
     {
         policy.AddAuthenticationSchemes("IdpBearer");
         policy.RequireAuthenticatedUser();
+    })
+    .AddPolicy("AdminCommanderOnly", policy =>
+    {
+        policy.AddAuthenticationSchemes("IdpBearer");
+        policy.RequireAuthenticatedUser();
+        policy.RequireRole("commander");
     })
     .AddPolicy("GuestOrUser", policy =>
     {
@@ -116,7 +149,7 @@ app.MapGet("/api/admin/secrets", (ClaimsPrincipal user) => Results.Ok(new
 {
     subject = user.FindFirst("sub")?.Value,
     clearance = "omega",
-})).RequireAuthorization("AuthenticatedUserOnly");
+})).RequireAuthorization("AdminCommanderOnly");
 
 app.Run();
 

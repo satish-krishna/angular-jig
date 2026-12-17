@@ -163,11 +163,19 @@ public static class BffYarpConfiguration
 
             transformContext.SuppressResponseBody = true;
 
-            var rawHtml = await proxyResponse.Content.ReadAsStringAsync(transformContext.CancellationToken);
+            var bffOptions = transformContext.HttpContext.RequestServices.GetRequiredService<IOptions<BffOptions>>().Value;
+            var maxBytes = Math.Max(64 * 1024, bffOptions.MaxDevProxyHtmlBytes);
+            var rawHtml = await ReadBoundedUtf8Async(proxyResponse.Content, maxBytes, transformContext.CancellationToken);
+            if (rawHtml is null)
+            {
+                response.StatusCode = StatusCodes.Status502BadGateway;
+                response.ContentType = "application/json";
+                await response.WriteAsJsonAsync(new { error = "spa_dev_html_too_large" }, transformContext.CancellationToken);
+                return;
+            }
+
             var nonce = SecurityHeadersMiddleware.GetNonce(transformContext.HttpContext);
-            var rootTag = transformContext.HttpContext.RequestServices
-                .GetRequiredService<IOptions<BffOptions>>().Value.SpaRootElementTag;
-            var noncedHtml = SpaIndexRenderer.InjectNonce(rawHtml, nonce, rootTag);
+            var noncedHtml = SpaIndexRenderer.InjectNonce(rawHtml, nonce, bffOptions.SpaRootElementTag);
             var bytes = Encoding.UTF8.GetBytes(noncedHtml);
 
             response.Headers.Remove("ETag");
@@ -178,6 +186,38 @@ public static class BffYarpConfiguration
         });
     }
 
+    private static async Task<string?> ReadBoundedUtf8Async(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is long knownLength && knownLength > maxBytes)
+        {
+            return null;
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var ms = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        var total = 0;
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer, ct);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+            if (total > maxBytes)
+            {
+                return null;
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+    }
+
     private sealed class BffProxyConfigProvider : IProxyConfigProvider
     {
         private readonly BffProxyConfig _config;
@@ -185,44 +225,63 @@ public static class BffYarpConfiguration
         public BffProxyConfigProvider(IOptions<BffOptions> options)
         {
             var bffOptions = options.Value;
-            var routes = bffOptions.ApiRoutes.Count > 0
-                ? bffOptions.ApiRoutes.Select(r => new RouteConfig
+            List<RouteConfig> routes;
+            if (bffOptions.ApiRoutes.Count > 0)
+            {
+                routes = [];
+                foreach (var r in bffOptions.ApiRoutes)
                 {
-                    RouteId = r.RouteId,
-                    ClusterId = "downstream-api",
-                    Order = r.Order,
-                    Match = new RouteMatch { Path = r.Path },
-                    Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = r.Policy },
-                }).ToList()
-                : new List<RouteConfig>
-                {
+                    if (string.IsNullOrWhiteSpace(r.RouteId) || string.IsNullOrWhiteSpace(r.Path))
+                    {
+                        throw new InvalidOperationException("Each Bff:ApiRoutes entry must specify a non-empty RouteId and Path.");
+                    }
+
+                    if (!Enum.IsDefined(r.Policy))
+                    {
+                        throw new InvalidOperationException($"Unsupported BffApiPolicy '{r.Policy}' on route '{r.RouteId}'.");
+                    }
+
+                    routes.Add(new RouteConfig
+                    {
+                        RouteId = r.RouteId,
+                        ClusterId = "downstream-api",
+                        Order = r.Order,
+                        Match = new RouteMatch { Path = r.Path },
+                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = r.Policy.ToString() },
+                    });
+                }
+            }
+            else
+            {
+                routes =
+                [
                     new()
                     {
                         RouteId = "api-public",
                         ClusterId = "downstream-api",
                         Match = new RouteMatch { Path = "/api/public/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = BffApiPolicies.AllowAnonymous },
+                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.AllowAnonymous) },
                     },
                     new()
                     {
                         RouteId = "api-guest",
                         ClusterId = "downstream-api",
                         Match = new RouteMatch { Path = "/api/guest/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = BffApiPolicies.GuestAutoCreate },
+                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.GuestAutoCreate) },
                     },
                     new()
                     {
                         RouteId = "api-ops",
                         ClusterId = "downstream-api",
                         Match = new RouteMatch { Path = "/api/ops/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = BffApiPolicies.GuestOrAuthenticated },
+                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.GuestOrAuthenticated) },
                     },
                     new()
                     {
                         RouteId = "api-admin",
                         ClusterId = "downstream-api",
                         Match = new RouteMatch { Path = "/api/admin/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = BffApiPolicies.AuthenticatedOnly },
+                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.AuthenticatedOnly) },
                     },
                     new()
                     {
@@ -230,9 +289,10 @@ public static class BffYarpConfiguration
                         ClusterId = "downstream-api",
                         Order = 100,
                         Match = new RouteMatch { Path = "/api/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = BffApiPolicies.AuthenticatedOnly },
+                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.AuthenticatedOnly) },
                     },
-                };
+                ];
+            }
 
             var clusters = new List<ClusterConfig>
             {
@@ -295,60 +355,78 @@ public static class BffYarpConfiguration
                     return;
                 }
 
+                // Fail closed: any missing or unrecognized policy string is enforced as AuthenticatedOnly.
                 var policy = proxyFeature.Route.Config.Metadata is not null
                     && proxyFeature.Route.Config.Metadata.TryGetValue(BffApiPolicies.MetadataKey, out var configured)
-                    ? configured
-                    : BffApiPolicies.AuthenticatedOnly;
+                    && Enum.TryParse<BffApiPolicy>(configured, ignoreCase: false, out var parsedPolicy)
+                    && Enum.IsDefined(parsedPolicy)
+                    ? parsedPolicy
+                    : BffApiPolicy.AuthenticatedOnly;
 
                 var lifecycle = context.RequestServices.GetRequiredService<SessionLifecycleService>();
                 var options = context.RequestServices.GetRequiredService<IOptions<BffOptions>>().Value;
                 var session = await lifecycle.GetCurrentSessionAsync(context, extendSliding: true, context.RequestAborted);
                 var isMutating = MutatingMethods.Contains(context.Request.Method);
 
-                if (policy == BffApiPolicies.AuthenticatedOnly)
+                switch (policy)
                 {
-                    if (session is null || session.Kind != SessionKind.Authenticated)
-                    {
-                        await WriteUnauthorizedAsync(
-                            context,
-                            "authentication_required",
-                            session?.Kind == SessionKind.Guest ? "guest" : "anonymous");
-                        return;
-                    }
-                }
-                else if (policy == BffApiPolicies.GuestAutoCreate)
-                {
-                    if (session is null
-                        && options.Guest.Enabled
-                        && options.Guest.AutoCreateOnApiWrite
-                        && isMutating)
-                    {
-                        session = await lifecycle.CreateGuestSessionAsync(
-                            context.Response,
-                            hasWritten: true,
-                            context.RequestAborted);
+                    case BffApiPolicy.AllowAnonymous:
+                        break;
+
+                    case BffApiPolicy.GuestAutoCreate:
+                        if (session is null
+                            && options.Guest.Enabled
+                            && options.Guest.AutoCreateOnApiWrite
+                            && isMutating)
+                        {
+                            var guestRateLimiter = context.RequestServices.GetRequiredService<GuestCreationRateLimiter>();
+                            if (!guestRateLimiter.TryAcquire(context.Connection.RemoteIpAddress))
+                            {
+                                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                                context.Response.ContentType = "application/json";
+                                await context.Response.WriteAsJsonAsync(new { error = "guest_rate_limit_exceeded" });
+                                return;
+                            }
+
+                            session = await lifecycle.CreateGuestSessionAsync(
+                                context.Response,
+                                hasWritten: true,
+                                context.RequestAborted);
+                            if (session is null)
+                            {
+                                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                                context.Response.ContentType = "application/json";
+                                await context.Response.WriteAsJsonAsync(new { error = "guest_session_capacity_reached" });
+                                return;
+                            }
+                        }
+
                         if (session is null)
                         {
-                            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-                            context.Response.ContentType = "application/json";
-                            await context.Response.WriteAsJsonAsync(new { error = "guest_session_capacity_reached" });
+                            await WriteUnauthorizedAsync(context, "guest_or_authentication_required", "anonymous");
                             return;
                         }
-                    }
+                        break;
 
-                    if (session is null)
-                    {
-                        await WriteUnauthorizedAsync(context, "guest_or_authentication_required", "anonymous");
-                        return;
-                    }
-                }
-                else if (policy == BffApiPolicies.GuestOrAuthenticated)
-                {
-                    if (session is null)
-                    {
-                        await WriteUnauthorizedAsync(context, "guest_or_authentication_required", "anonymous");
-                        return;
-                    }
+                    case BffApiPolicy.GuestOrAuthenticated:
+                        if (session is null)
+                        {
+                            await WriteUnauthorizedAsync(context, "guest_or_authentication_required", "anonymous");
+                            return;
+                        }
+                        break;
+
+                    case BffApiPolicy.AuthenticatedOnly:
+                    default:
+                        if (session is null || session.Kind != SessionKind.Authenticated)
+                        {
+                            await WriteUnauthorizedAsync(
+                                context,
+                                "authentication_required",
+                                session?.Kind == SessionKind.Guest ? "guest" : "anonymous");
+                            return;
+                        }
+                        break;
                 }
 
                 if (session?.Kind == SessionKind.Authenticated)

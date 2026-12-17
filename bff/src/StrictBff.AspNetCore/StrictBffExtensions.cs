@@ -1,12 +1,13 @@
 using System.Net;
-using System.Net.Sockets;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using StrictBff.AspNetCore.Configuration;
 using StrictBff.AspNetCore.Endpoints;
@@ -78,6 +79,7 @@ public static class StrictBffExtensions
     public static WebApplication UseStrictBff(this WebApplication app)
     {
         var runtimeOptions = app.Services.GetRequiredService<IOptions<BffOptions>>().Value;
+        ValidateRuntimeOptions(runtimeOptions, app.Environment);
 
         var forwardedHeadersOptions = new ForwardedHeadersOptions
         {
@@ -100,6 +102,26 @@ public static class StrictBffExtensions
         app.UseRateLimiter();
         app.UseMiddleware<UiAccessEnforcementMiddleware>();
         return app;
+    }
+
+    private static void ValidateRuntimeOptions(BffOptions options, IWebHostEnvironment environment)
+    {
+        if (!string.IsNullOrWhiteSpace(options.PublicOrigin))
+        {
+            if (!Uri.TryCreate(options.PublicOrigin, UriKind.Absolute, out var originUri)
+                || (originUri.Scheme != Uri.UriSchemeHttps && originUri.Scheme != Uri.UriSchemeHttp)
+                || !string.IsNullOrEmpty(originUri.PathAndQuery.TrimStart('/')))
+            {
+                throw new InvalidOperationException("Bff:PublicOrigin must be a valid origin (scheme://host[:port]) without a path or query.");
+            }
+        }
+
+        if (!environment.IsDevelopment()
+            && options.Oidc.RequireHttpsMetadata
+            && string.Equals(options.Oidc.ClientSecret, "bff-dev-secret-change-in-prod", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Bff:Oidc:ClientSecret must not use the development placeholder secret in non-Development environments.");
+        }
     }
 
     public static WebApplication MapStrictBff(this WebApplication app)
@@ -172,6 +194,7 @@ public static class StrictBffExtensions
         services.TryAddSingleton<ITokenProtector, DataProtectionTokenProtector>();
         services.TryAddSingleton<BffCookieService>();
         services.TryAddSingleton<GuestJwtSigningKeyProvider>();
+        services.TryAddSingleton<GuestCreationRateLimiter>();
         services.TryAddSingleton<OidcClientService>();
         services.TryAddSingleton<IGuestDownstreamAuthStrategy, SignedGuestJwtAuthStrategy>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IGuestUpgradeHandler, DefaultGuestUpgradeHandler>());
@@ -186,7 +209,7 @@ public static class StrictBffExtensions
             {
                 var opts = context.RequestServices.GetRequiredService<IOptions<BffOptions>>().Value;
                 return RateLimitPartition.GetFixedWindowLimiter(
-                    partitionKey: GetRateLimitPartitionKey(context.Connection.RemoteIpAddress),
+                    partitionKey: BffClientPartitioning.GetClientPartitionKey(context.Connection.RemoteIpAddress),
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = opts.RateLimits.GuestPermitLimitPerMinute,
@@ -199,7 +222,7 @@ public static class StrictBffExtensions
             {
                 var opts = context.RequestServices.GetRequiredService<IOptions<BffOptions>>().Value;
                 return RateLimitPartition.GetFixedWindowLimiter(
-                    partitionKey: GetRateLimitPartitionKey(context.Connection.RemoteIpAddress),
+                    partitionKey: BffClientPartitioning.GetClientPartitionKey(context.Connection.RemoteIpAddress),
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = opts.RateLimits.LoginPermitLimitPerMinute,
@@ -212,7 +235,7 @@ public static class StrictBffExtensions
             {
                 var opts = context.RequestServices.GetRequiredService<IOptions<BffOptions>>().Value;
                 return RateLimitPartition.GetFixedWindowLimiter(
-                    partitionKey: GetRateLimitPartitionKey(context.Connection.RemoteIpAddress),
+                    partitionKey: BffClientPartitioning.GetClientPartitionKey(context.Connection.RemoteIpAddress),
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = opts.RateLimits.BackchannelLogoutPermitLimitPerMinute,
@@ -224,33 +247,6 @@ public static class StrictBffExtensions
 
         services.AddBffReverseProxy();
         return new StrictBffBuilder(services);
-    }
-
-    private static string GetRateLimitPartitionKey(IPAddress? address)
-    {
-        if (address is null)
-        {
-            return "unknown";
-        }
-
-        if (address.IsIPv4MappedToIPv6)
-        {
-            address = address.MapToIPv4();
-        }
-
-        if (address.AddressFamily == AddressFamily.InterNetwork)
-        {
-            return address.ToString();
-        }
-
-        if (address.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            var bytes = address.GetAddressBytes();
-            Array.Clear(bytes, 8, 8); // Mask to /64 prefix
-            return $"{new IPAddress(bytes)}/64";
-        }
-
-        return address.ToString();
     }
 
     private sealed class StrictBffBuilder(IServiceCollection services) : IStrictBffBuilder

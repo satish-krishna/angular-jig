@@ -101,6 +101,7 @@ const bffProc = spawn('dotnet', [BFF_DLL, '--urls', BFF_ORIGIN, '--webroot', DIS
     Bff__SpaDevServerUrl: '',
     Bff__DownstreamApiBaseUrl: API_ORIGIN,
     Bff__Oidc__Authority: KEYCLOAK_AUTHORITY,
+    Bff__Oidc__ClientSecret: process.env.KEYCLOAK_CLIENT_SECRET ?? 'bff-dev-secret-change-in-prod',
     Bff__Oidc__RequireHttpsMetadata: 'false',
     Bff__Guest__Mode: 'Lazy',
   },

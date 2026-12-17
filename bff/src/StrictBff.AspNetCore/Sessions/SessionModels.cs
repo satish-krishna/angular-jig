@@ -8,6 +8,15 @@ public enum SessionKind
     Authenticated,
 }
 
+public enum SessionItemNamespace
+{
+    /// <summary>Strictly backend-only session items; never readable or writable via /bff/session/items/*.</summary>
+    ServerOnly,
+
+    /// <summary>Browser-accessible session items governed by BFF-configured allowlist and write modes.</summary>
+    Client,
+}
+
 /// <summary>
 /// Persisted OAuth tokens. The id_token is intentionally NOT persisted after validation
 /// and is never emitted to the browser (including on logout).
@@ -37,7 +46,7 @@ public enum SessionItemWriteStatus
     CapacityReached,
     SessionNotFound,
     Disabled,
-    ModeNotAllowed,
+    KeyNotAllowed,
     InvalidInput,
 }
 
@@ -48,6 +57,7 @@ public enum SessionItemDeleteStatus
     ImmutableWriteOnce,
     SessionNotFound,
     Disabled,
+    KeyNotAllowed,
     InvalidInput,
 }
 
@@ -81,12 +91,15 @@ public sealed record BffSession(
     DateTimeOffset SlidingExpiresAt,
     DateTimeOffset AbsoluteExpiresAt,
     string? GuestUpgradeStatus = null,
-    IReadOnlyDictionary<string, SessionItemEntry>? Items = null)
+    IReadOnlyDictionary<string, SessionItemEntry>? ServerItems = null,
+    IReadOnlyDictionary<string, SessionItemEntry>? ClientItems = null,
+    long Version = 0)
 {
     private static readonly IReadOnlyDictionary<string, SessionItemEntry> EmptyItems =
         new Dictionary<string, SessionItemEntry>(StringComparer.Ordinal);
 
-    public IReadOnlyDictionary<string, SessionItemEntry> SafeItems => Items ?? EmptyItems;
+    public IReadOnlyDictionary<string, SessionItemEntry> SafeServerItems => ServerItems ?? EmptyItems;
+    public IReadOnlyDictionary<string, SessionItemEntry> SafeClientItems => ClientItems ?? EmptyItems;
 }
 
 public sealed record AuthTransaction(
@@ -124,9 +137,11 @@ public sealed record SessionItemDto(
 
 public sealed record SessionItemsListResponse(IReadOnlyList<SessionItemDto> Items);
 
-public sealed record SetSessionItemRequest(
-    string? Value,
-    string? Mode = null);
+/// <summary>
+/// Browser request payload for PUT /bff/session/items/{key}. Write mode is strictly
+/// governed by BFF server configuration (never supplied by the browser).
+/// </summary>
+public sealed record SetSessionItemRequest(string? Value);
 
 public sealed record CallbackCompleteRequest(
     string? Code,

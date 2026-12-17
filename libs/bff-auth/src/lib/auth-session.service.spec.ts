@@ -146,7 +146,7 @@ describe('@angular-jig/bff-auth AuthSessionService', () => {
     expect(normalizeLocalReturnUrl('/missions?tab=1')).toBe('/missions?tab=1');
   });
 
-  it('stores, reads, and removes session key/value items in writeOnce and mutable modes', async () => {
+  it('stores, reads, and removes session key/value items using BFF-configured modes', async () => {
     const item = {
       key: 'tx.primary',
       value: 'order-100',
@@ -159,6 +159,7 @@ describe('@angular-jig/bff-auth AuthSessionService', () => {
       .mockResolvedValueOnce(jsonResponse(item, 201))
       .mockResolvedValueOnce(jsonResponse(item, 200))
       .mockResolvedValueOnce(jsonResponse({ error: 'session_item_write_once' }, 409))
+      .mockResolvedValueOnce(jsonResponse({ error: 'session_item_key_not_allowed' }, 403))
       .mockResolvedValueOnce(jsonResponse({ items: [item] }, 200))
       .mockResolvedValueOnce(jsonResponse({ error: 'session_item_write_once' }, 409))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
@@ -169,17 +170,22 @@ describe('@angular-jig/bff-auth AuthSessionService', () => {
 
     const service = TestBed.inject(AuthSessionService);
 
-    const created = await service.setSessionItem('tx.primary', 'order-100', 'writeOnce');
+    const created = await service.setSessionItem('tx.primary', 'order-100');
     expect(created.ok).toBe(true);
     expect(created.status).toBe('created');
-    expect(created.item?.value).toBe('order-100');
+    expect(created.item?.mode).toBe('writeOnce');
+    expect(fetchMock.mock.calls[0][1]?.body).toBe(JSON.stringify({ value: 'order-100' }));
 
     const loaded = await service.getSessionItem('tx.primary');
     expect(loaded?.value).toBe('order-100');
 
-    const conflict = await service.setSessionItem('tx.primary', 'order-200', 'writeOnce');
+    const conflict = await service.setSessionItem('tx.primary', 'order-200');
     expect(conflict.ok).toBe(false);
     expect(conflict.status).toBe('already_set');
+
+    const disallowed = await service.setSessionItem('server.secret', 'tamper');
+    expect(disallowed.ok).toBe(false);
+    expect(disallowed.status).toBe('forbidden');
 
     const all = await service.getSessionItems();
     expect(all).toHaveLength(1);

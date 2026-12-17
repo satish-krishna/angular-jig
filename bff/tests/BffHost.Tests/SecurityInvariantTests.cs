@@ -697,13 +697,19 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
 
     [Fact]
     [Trait("Category", "SecurityInvariant")]
-    public async Task SessionItems_SupportWriteOnceAndMutableModes_AtomicConcurrency_HostPolicy_AndIsolation()
+    public async Task SessionItems_EnforceIsolatedServerAndClientNamespaces_BffConfiguredModes_AndAtomicConcurrency()
     {
         using var factory = new BffTestAppFactory(
             _downstream.BaseUrl,
             extraConfig: new Dictionary<string, string?>
             {
                 ["Bff:SessionData:MaxKeysPerSession"] = "3",
+                ["Bff:SessionData:AllowUnlistedClientKeys"] = "false",
+                ["Bff:SessionData:ClientAllowedKeys:tx.primary"] = "WriteOnce",
+                ["Bff:SessionData:ClientAllowedKeys:tx.active"] = "Mutable",
+                ["Bff:SessionData:ClientAllowedKeys:tx.race"] = "WriteOnce",
+                ["Bff:SessionData:ClientAllowedKeys:tx.third"] = "Mutable",
+                ["Bff:SessionData:ClientAllowedKeys:tx.fourth"] = "Mutable",
             });
         using var client = factory.CreateHttpsClient();
 
@@ -720,16 +726,45 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         string[] cookieA = [$"__Host-bff_session={sessionA}"];
         string[] cookieB = [$"__Host-bff_session={sessionB}"];
 
-        // 2. WriteOnce mode: set once (201), read multiple times (200), overwrite/downgrade/delete all rejected (409).
+        // 2. Unlisted keys are rejected with 403; server-only namespace is completely invisible to HTTP endpoints.
+        using var unlistedWrite = await client.SendAsync(CreateUiPut(
+            "/bff/session/items/tenant.role",
+            new SetSessionItemRequest("attacker"),
+            cookies: cookieA));
+        Assert.Equal(HttpStatusCode.Forbidden, unlistedWrite.StatusCode);
+
+        var sessionAHash = BffCookieService.HashSessionId(sessionA);
+        var store = factory.Services.GetRequiredService<ISessionStore>();
+        var serverWrite = await store.TrySetItemAsync(
+            sessionAHash,
+            SessionItemNamespace.ServerOnly,
+            "tx.primary",
+            "server-trusted-value",
+            SessionItemWriteMode.WriteOnce,
+            32,
+            TimeSpan.FromHours(24),
+            factory.Clock.GetUtcNow(),
+            CancellationToken.None);
+        Assert.True(serverWrite.Succeeded);
+
+        // Even with the same key name ("tx.primary"), client namespace cannot see or overwrite server-only items.
+        using var clientMissingBeforeOwnWrite = await client.SendAsync(CreateUiGet("/bff/session/items/tx.primary", cookies: cookieA));
+        Assert.Equal(HttpStatusCode.NotFound, clientMissingBeforeOwnWrite.StatusCode);
+
+        // 3. BFF-configured WriteOnce mode: browser sends only { value }; BFF stamps WriteOnce and blocks overwrite/delete.
         using var createOnce = await client.SendAsync(CreateUiPut(
             "/bff/session/items/tx.primary",
-            new SetSessionItemRequest("order-100", "writeOnce"),
+            new SetSessionItemRequest("order-100"),
             cookies: cookieA));
         Assert.Equal(HttpStatusCode.Created, createOnce.StatusCode);
         var createdDto = await createOnce.Content.ReadFromJsonAsync<SessionItemDto>();
         Assert.NotNull(createdDto);
         Assert.Equal("order-100", createdDto.Value);
         Assert.Equal("writeOnce", createdDto.Mode);
+
+        // Server-only key remains completely untouched.
+        var sessionASnapshot = await store.GetAsync(sessionAHash, CancellationToken.None);
+        Assert.Equal("server-trusted-value", sessionASnapshot?.SafeServerItems["tx.primary"].Value);
 
         for (var i = 0; i < 3; i++)
         {
@@ -742,33 +777,28 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
 
         using var overwriteOnce = await client.SendAsync(CreateUiPut(
             "/bff/session/items/tx.primary",
-            new SetSessionItemRequest("order-200", "writeOnce"),
+            new SetSessionItemRequest("order-200"),
             cookies: cookieA));
         Assert.Equal(HttpStatusCode.Conflict, overwriteOnce.StatusCode);
-
-        using var downgradeOnce = await client.SendAsync(CreateUiPut(
-            "/bff/session/items/tx.primary",
-            new SetSessionItemRequest("order-200", "mutable"),
-            cookies: cookieA));
-        Assert.Equal(HttpStatusCode.Conflict, downgradeOnce.StatusCode);
 
         using var deleteOnce = await client.SendAsync(CreateUiDelete("/bff/session/items/tx.primary", cookies: cookieA));
         Assert.Equal(HttpStatusCode.Conflict, deleteOnce.StatusCode);
 
-        // 3. Mutable mode: set (201), update multiple times (200), read, delete (204), and re-create.
+        // 4. BFF-configured Mutable mode: set (201), update (200), delete (204).
         using var createMutable = await client.SendAsync(CreateUiPut(
             "/bff/session/items/tx.active",
-            new SetSessionItemRequest("step-1", "mutable"),
+            new SetSessionItemRequest("step-1"),
             cookies: cookieA));
         Assert.Equal(HttpStatusCode.Created, createMutable.StatusCode);
 
         using var updateMutable = await client.SendAsync(CreateUiPut(
             "/bff/session/items/tx.active",
-            new SetSessionItemRequest("step-2", "mutable"),
+            new SetSessionItemRequest("step-2"),
             cookies: cookieA));
         Assert.Equal(HttpStatusCode.OK, updateMutable.StatusCode);
         var updatedDto = await updateMutable.Content.ReadFromJsonAsync<SessionItemDto>();
         Assert.Equal("step-2", updatedDto?.Value);
+        Assert.Equal("mutable", updatedDto?.Mode);
 
         using var deleteMutable = await client.SendAsync(CreateUiDelete("/bff/session/items/tx.active", cookies: cookieA));
         Assert.Equal(HttpStatusCode.NoContent, deleteMutable.StatusCode);
@@ -776,10 +806,10 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         using var missingAfterDelete = await client.SendAsync(CreateUiGet("/bff/session/items/tx.active", cookies: cookieA));
         Assert.Equal(HttpStatusCode.NotFound, missingAfterDelete.StatusCode);
 
-        // 4. Atomic concurrency: 10 parallel WriteOnce writes for the same key -> exactly 1 Created, 9 Conflict.
+        // 5. Atomic concurrency: 10 parallel WriteOnce writes for the same key -> exactly 1 Created, 9 Conflict.
         var raceTasks = Enumerable.Range(0, 10).Select(i => client.SendAsync(CreateUiPut(
             "/bff/session/items/tx.race",
-            new SetSessionItemRequest($"winner-{i}", "writeOnce"),
+            new SetSessionItemRequest($"winner-{i}"),
             cookies: cookieA))).ToArray();
         var raceResponses = await Task.WhenAll(raceTasks);
         try
@@ -795,57 +825,154 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             }
         }
 
-        // 5. Per-session key cap (3 keys max: tx.primary + tx.race + tx.third = 3; 4th rejected with 409).
+        // 6. Per-session key cap (3 client keys max: tx.primary + tx.race + tx.third = 3; 4th rejected with 409).
         using var thirdKey = await client.SendAsync(CreateUiPut(
             "/bff/session/items/tx.third",
-            new SetSessionItemRequest("ok", "mutable"),
+            new SetSessionItemRequest("ok"),
             cookies: cookieA));
         Assert.Equal(HttpStatusCode.Created, thirdKey.StatusCode);
 
         using var fourthKey = await client.SendAsync(CreateUiPut(
             "/bff/session/items/tx.fourth",
-            new SetSessionItemRequest("over-cap", "mutable"),
+            new SetSessionItemRequest("over-cap"),
             cookies: cookieA));
         Assert.Equal(HttpStatusCode.Conflict, fourthKey.StatusCode);
 
-        // 6. Session isolation: session B cannot see session A's items.
+        // 7. Session isolation: session B cannot see session A's items.
         using var listB = await client.SendAsync(CreateUiGet("/bff/session/items", cookies: cookieB));
         Assert.Equal(HttpStatusCode.OK, listB.StatusCode);
         var listBDto = await listB.Content.ReadFromJsonAsync<SessionItemsListResponse>();
         Assert.NotNull(listBDto);
         Assert.Empty(listBDto.Items);
 
-        // 7. Consumer host policy locking DefaultWriteMode = WriteOnce with AllowModeOverridePerKey = false.
-        using var lockedFactory = new BffTestAppFactory(
+        // 8. Opt-in AllowUnlistedClientKeys uses BFF-owned ClientDefaultWriteMode (WriteOnce).
+        using var unlistedFactory = new BffTestAppFactory(
             _downstream.BaseUrl,
             extraConfig: new Dictionary<string, string?>
             {
-                ["Bff:SessionData:DefaultWriteMode"] = "WriteOnce",
-                ["Bff:SessionData:AllowModeOverridePerKey"] = "false",
+                ["Bff:SessionData:AllowUnlistedClientKeys"] = "true",
+                ["Bff:SessionData:ClientDefaultWriteMode"] = "WriteOnce",
             });
-        using var lockedClient = lockedFactory.CreateHttpsClient();
-        var lockedSession = await PerformLoginAsync(lockedFactory, lockedClient, subject: "user-locked", sid: "sid-locked");
+        using var unlistedClient = unlistedFactory.CreateHttpsClient();
+        var lockedSession = await PerformLoginAsync(unlistedFactory, unlistedClient, subject: "user-locked", sid: "sid-locked");
         string[] lockedCookie = [$"__Host-bff_session={lockedSession}"];
 
-        using var forbiddenOverride = await lockedClient.SendAsync(CreateUiPut(
-            "/bff/session/items/tx.scoped",
-            new SetSessionItemRequest("v1", "mutable"),
-            cookies: lockedCookie));
-        Assert.Equal(HttpStatusCode.Forbidden, forbiddenOverride.StatusCode);
-
-        using var defaultPolicyWrite = await lockedClient.SendAsync(CreateUiPut(
-            "/bff/session/items/tx.scoped",
+        using var defaultPolicyWrite = await unlistedClient.SendAsync(CreateUiPut(
+            "/bff/session/items/tx.any-name",
             new SetSessionItemRequest("v1"),
             cookies: lockedCookie));
         Assert.Equal(HttpStatusCode.Created, defaultPolicyWrite.StatusCode);
         var lockedDto = await defaultPolicyWrite.Content.ReadFromJsonAsync<SessionItemDto>();
         Assert.Equal("writeOnce", lockedDto?.Mode);
 
-        using var secondWriteRejected = await lockedClient.SendAsync(CreateUiPut(
-            "/bff/session/items/tx.scoped",
+        using var secondWriteRejected = await unlistedClient.SendAsync(CreateUiPut(
+            "/bff/session/items/tx.any-name",
             new SetSessionItemRequest("v2"),
             cookies: lockedCookie));
         Assert.Equal(HttpStatusCode.Conflict, secondWriteRejected.StatusCode);
+    }
+
+    [Fact]
+    [Trait("Category", "SecurityInvariant")]
+    public async Task AuditHardening_EnforcesCustomRouteCsrf_GuestAutoCreateRateLimit_PerIpTxCap_AtomicWrites_SidLogout_AndTokenRecovery()
+    {
+        // 1. Custom non-/api YARP route (/graphql) gets full CSRF + Fetch Metadata + path normalization + AuthenticatedOnly.
+        using (var customRouteFactory = new BffTestAppFactory(
+            _downstream.BaseUrl,
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["Bff:ApiRoutes:0:RouteId"] = "graphql",
+                ["Bff:ApiRoutes:0:Path"] = "/graphql/{**catch-all}",
+                ["Bff:ApiRoutes:0:Policy"] = "AuthenticatedOnly",
+            }))
+        {
+            using var customClient = customRouteFactory.CreateHttpsClient();
+
+            using var noCsrfGraphql = await customClient.PostAsync("/graphql/query", JsonContent.Create(new { query = "{ me }" }));
+            Assert.Equal(HttpStatusCode.Forbidden, noCsrfGraphql.StatusCode);
+
+            using var anonGraphql = await customClient.SendAsync(CreateUiPost("/graphql/query", new { query = "{ me }" }));
+            Assert.Equal(HttpStatusCode.Unauthorized, anonGraphql.StatusCode);
+
+            var badPathCtx = await customRouteFactory.Server.SendAsync(ctx =>
+            {
+                ctx.Request.Method = HttpMethods.Post;
+                ctx.Request.Scheme = "https";
+                ctx.Request.Host = new HostString("app.test");
+                ctx.Request.Path = "/graphql/admin";
+                ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestFeature>()!.RawTarget = "/graphql/..%2fadmin";
+            });
+            Assert.Equal(StatusCodes.Status400BadRequest, badPathCtx.Response.StatusCode);
+        }
+
+        // 2. GuestAutoCreate on POST /api/guest/notes enforces GuestCreationRateLimiter, and per-IP login cap returns 429.
+        using (var rateFactory = new BffTestAppFactory(
+            _downstream.BaseUrl,
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["Bff:RateLimits:GuestPermitLimitPerMinute"] = "2",
+                ["Bff:MaxPendingAuthTransactionsPerIp"] = "2",
+            }))
+        {
+            using var rateClient = rateFactory.CreateHttpsClient();
+
+            using var g1 = await rateClient.SendAsync(CreateUiPost("/api/guest/notes", new { text = "1" }));
+            using var g2 = await rateClient.SendAsync(CreateUiPost("/api/guest/notes", new { text = "2" }));
+            using var g3 = await rateClient.SendAsync(CreateUiPost("/api/guest/notes", new { text = "3" }));
+            Assert.Equal(HttpStatusCode.OK, g1.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, g2.StatusCode);
+            Assert.Equal(HttpStatusCode.TooManyRequests, g3.StatusCode);
+
+            using var l1 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
+            using var l2 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
+            using var l3 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
+            Assert.Equal(HttpStatusCode.Found, l1.StatusCode);
+            Assert.Equal(HttpStatusCode.Found, l2.StatusCode);
+            Assert.Equal(HttpStatusCode.TooManyRequests, l3.StatusCode);
+        }
+
+        // 3. Atomic writes prevent lost updates between sliding extend, token update, and WriteOnce item write;
+        //    sid-only back-channel logout revokes session; invalid typ: JWT is rejected; corrupted tokens expire cleanly (401).
+        using var factory = new BffTestAppFactory(_downstream.BaseUrl);
+        using var client = factory.CreateHttpsClient();
+
+        var sessionCookie = await PerformLoginAsync(factory, client, subject: "user-atomic", sid: "sid-only-test");
+        var sessionHash = BffCookieService.HashSessionId(sessionCookie);
+        var store = factory.Services.GetRequiredService<ISessionStore>();
+        var now = factory.Clock.GetUtcNow();
+
+        await Task.WhenAll(
+            store.TrySetItemAsync(sessionHash, SessionItemNamespace.ServerOnly, "pin", "locked", SessionItemWriteMode.WriteOnce, 32, TimeSpan.FromHours(24), now, CancellationToken.None),
+            store.TryExtendSlidingAsync(sessionHash, now.AddMinutes(10), now.AddMinutes(40), CancellationToken.None),
+            store.TryUpdateTokensAsync(sessionHash, "corrupted-unreadable-ciphertext", now.AddMinutes(10), CancellationToken.None));
+
+        var afterAtomic = await store.GetAsync(sessionHash, CancellationToken.None);
+        Assert.NotNull(afterAtomic);
+        Assert.Equal("locked", afterAtomic.SafeServerItems["pin"].Value);
+        Assert.Equal("corrupted-unreadable-ciphertext", afterAtomic.EncryptedTokens);
+
+        // Corrupted EncryptedTokens yields 401 session_expired (not 500) and clears the session.
+        using var corruptedApiRes = await client.SendAsync(CreateUiGet("/api/admin/secrets", cookies: [$"__Host-bff_session={sessionCookie}"]));
+        Assert.Equal(HttpStatusCode.Unauthorized, corruptedApiRes.StatusCode);
+        Assert.Null(await store.GetAsync(sessionHash, CancellationToken.None));
+
+        // Back-channel logout: reject typ=JWT; accept sid-only token (no sub) with typ=logout+jwt.
+        var sidSession = await PerformLoginAsync(factory, client, subject: "user-sid-logout", sid: "sid-unique-99");
+        var badTypToken = factory.OidcHandler.CreateBackchannelLogoutToken(subject: "user-sid-logout", sid: "sid-unique-99", typ: "JWT");
+        using var badTypRes = await client.PostAsync(
+            "/bff/backchannel-logout",
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["logout_token"] = badTypToken }));
+        Assert.Equal(HttpStatusCode.BadRequest, badTypRes.StatusCode);
+
+        var sidOnlyToken = factory.OidcHandler.CreateBackchannelLogoutToken(subject: null, sid: "sid-unique-99", typ: "logout+jwt");
+        using var sidOnlyRes = await client.PostAsync(
+            "/bff/backchannel-logout",
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["logout_token"] = sidOnlyToken }));
+        Assert.Equal(HttpStatusCode.OK, sidOnlyRes.StatusCode);
+
+        using var afterSidLogout = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={sidSession}"]));
+        var afterSidBody = await afterSidLogout.Content.ReadFromJsonAsync<SessionResponseDto>();
+        Assert.Equal("anonymous", afterSidBody?.Kind);
     }
 
     private static HttpRequestMessage CreateUiPut(string path, object body, IEnumerable<string>? cookies = null)

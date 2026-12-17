@@ -37,9 +37,10 @@ app.Run();
 
 ## Session key/value scoping (`WriteOnce` vs `Mutable`)
 
-Each active session (guest or authenticated) supports bounded server-side key/value storage in two consumer-selectable modes:
+Each active session (guest or authenticated) supports bounded server-side key/value storage across **two isolated namespaces**:
 
-- **`SessionItemWriteMode.WriteOnce`**: Set once and read multiple times (subsequent overwrites, mode downgrades, or deletes return `409 Conflict`). Ideal for pinning a session to a single named transaction.
+- **Server-only namespace** (`ISessionDataService.*ServerItem*`): Strictly backend-only, never readable or writable over HTTP.
+- **Client namespace** (`/bff/session/items/{key}`): Strictly governed by BFF server configuration (`Bff:SessionData:ClientAllowedKeys` mapping allowed keys to `WriteOnce` or `Mutable`). The browser never selects write mode and cannot touch unlisted or server-only keys.
+
+- **`SessionItemWriteMode.WriteOnce`**: Set once and read multiple times (subsequent overwrites or deletes return `409 Conflict`). Ideal for pinning a session to a single named transaction.
 - **`SessionItemWriteMode.Mutable`**: Set, update, delete, and read multiple times. Ideal for multi-transaction sessions.
-
-Consumers choose globally via `Bff:SessionData` (`DefaultWriteMode`, `AllowModeOverridePerKey`, `MaxKeysPerSession`) or per key via `ISessionDataService` on the backend and `PUT`/`GET`/`DELETE /bff/session/items/{key}` (UI-guarded) from the SPA.

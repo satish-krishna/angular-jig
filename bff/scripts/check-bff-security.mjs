@@ -56,7 +56,7 @@ for (const file of csFiles) {
   checkPattern(file, content, /HttpOnly\s*=\s*false/, 'httponly-cookies-only', 'All BFF cookies must be HttpOnly (ADR-0001).');
   checkPattern(file, content, /Secure\s*=\s*false|CookieSecurePolicy\.None/, 'secure-cookies-only', 'All BFF cookies must be Secure (ADR-0002).');
   checkPattern(file, content, /\b(AllowAnyOrigin|UseCors|AddCors|WithOrigins)\b/, 'no-cors-on-bff', 'Cross-origin CORS must remain disabled on BFF endpoints (ADR-0003).');
-  checkPattern(file, content, /ValidateIssuerSigningKey\s*=\s*false|ValidateLifetime\s*=\s*false|ValidateIssuer\s*=\s*false/, 'strict-jwt-validation', 'JWT signature, issuer, and lifetime validation must remain enabled.');
+  checkPattern(file, content, /ValidateIssuerSigningKey\s*=\s*false|ValidateLifetime\s*=\s*false|ValidateIssuer\s*=\s*false|ValidateAudience\s*=\s*false/, 'strict-jwt-validation', 'JWT signature, issuer, audience, and lifetime validation must remain enabled.');
   checkPattern(file, content, /(default-src|script-src|script-src-elem|script-src-attr|style-src-elem)[^;]*unsafe-inline|unsafe-eval/i, 'strict-nonced-csp', 'CSP must never allow unsafe-inline in script-src/style-src-elem/default-src or unsafe-eval anywhere (ADR-0001).');
   checkPattern(file, content, /["']id_token_hint["']/, 'no-id-token-hint-on-logout', 'Logout must never send id_token_hint through the browser (ADR-0001).');
   checkPattern(file, content, /["']X-Bff-Guest-Id["']/, 'signed-guest-jwt-only', 'Guests must be identified downstream strictly via BFF-signed JWT, never unsigned X-Bff-Guest-Id (ADR-0004).');

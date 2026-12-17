@@ -90,7 +90,7 @@ public static class BffEndpoints
                 return Results.Json(new { error = "session_data_disabled" }, statusCode: StatusCodes.Status403Forbidden);
             }
 
-            var items = await sessionData.GetAllAsync(context, ct);
+            var items = await sessionData.GetAllClientItemsAsync(context, ct);
             if (items is null)
             {
                 return Results.Json(new { error = "session_required" }, statusCode: StatusCodes.Status401Unauthorized);
@@ -128,7 +128,7 @@ public static class BffEndpoints
                 return Results.Json(new { error = "session_required" }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            var entry = await sessionData.GetAsync(context, key, ct);
+            var entry = await sessionData.GetClientItemAsync(context, key, ct);
             return entry is null
                 ? Results.NotFound(new { error = "session_item_not_found" })
                 : Results.Ok(SessionDataService.ToDto(key, entry));
@@ -142,17 +142,12 @@ public static class BffEndpoints
             ISessionDataService sessionData,
             CancellationToken ct) =>
         {
-            if (!SessionDataService.TryParseWriteMode(request.Mode, out var parsedMode))
-            {
-                return Results.BadRequest(new { error = "invalid_session_item_mode" });
-            }
-
             if (request.Value is null)
             {
                 return Results.BadRequest(new { error = "invalid_session_item_value" });
             }
 
-            var result = await sessionData.SetAsync(context, key, request.Value, parsedMode, ct);
+            var result = await sessionData.SetClientItemAsync(context, key, request.Value, ct);
             return result.Status switch
             {
                 SessionItemWriteStatus.Created => Results.Created(
@@ -162,7 +157,7 @@ public static class BffEndpoints
                 SessionItemWriteStatus.AlreadySet => Results.Conflict(new { error = result.Error ?? "session_item_write_once" }),
                 SessionItemWriteStatus.CapacityReached => Results.Conflict(new { error = result.Error ?? "session_item_capacity_reached" }),
                 SessionItemWriteStatus.SessionNotFound => Results.Json(new { error = result.Error ?? "session_required" }, statusCode: StatusCodes.Status401Unauthorized),
-                SessionItemWriteStatus.Disabled or SessionItemWriteStatus.ModeNotAllowed => Results.Json(new { error = result.Error ?? "forbidden" }, statusCode: StatusCodes.Status403Forbidden),
+                SessionItemWriteStatus.Disabled or SessionItemWriteStatus.KeyNotAllowed => Results.Json(new { error = result.Error ?? "forbidden" }, statusCode: StatusCodes.Status403Forbidden),
                 _ => Results.BadRequest(new { error = result.Error ?? "invalid_request" }),
             };
         })
@@ -174,14 +169,14 @@ public static class BffEndpoints
             ISessionDataService sessionData,
             CancellationToken ct) =>
         {
-            var result = await sessionData.RemoveAsync(context, key, ct);
+            var result = await sessionData.RemoveClientItemAsync(context, key, ct);
             return result.Status switch
             {
                 SessionItemDeleteStatus.Deleted => Results.NoContent(),
                 SessionItemDeleteStatus.NotFound => Results.NotFound(new { error = result.Error ?? "session_item_not_found" }),
                 SessionItemDeleteStatus.ImmutableWriteOnce => Results.Conflict(new { error = result.Error ?? "session_item_write_once" }),
                 SessionItemDeleteStatus.SessionNotFound => Results.Json(new { error = result.Error ?? "session_required" }, statusCode: StatusCodes.Status401Unauthorized),
-                SessionItemDeleteStatus.Disabled => Results.Json(new { error = result.Error ?? "session_data_disabled" }, statusCode: StatusCodes.Status403Forbidden),
+                SessionItemDeleteStatus.Disabled or SessionItemDeleteStatus.KeyNotAllowed => Results.Json(new { error = result.Error ?? "forbidden" }, statusCode: StatusCodes.Status403Forbidden),
                 _ => Results.BadRequest(new { error = result.Error ?? "invalid_request" }),
             };
         })
@@ -190,6 +185,7 @@ public static class BffEndpoints
         app.MapPost("/bff/guest", async (
             HttpContext context,
             SessionLifecycleService lifecycle,
+            GuestCreationRateLimiter guestRateLimiter,
             IOptions<BffOptions> options,
             CancellationToken ct) =>
         {
@@ -207,6 +203,11 @@ public static class BffEndpoints
             if (current?.Kind == SessionKind.Guest)
             {
                 return Results.Ok(lifecycle.ToSessionDto(current));
+            }
+
+            if (!guestRateLimiter.TryAcquire(context.Connection.RemoteIpAddress))
+            {
+                return Results.Json(new { error = "guest_rate_limit_exceeded" }, statusCode: StatusCodes.Status429TooManyRequests);
             }
 
             var created = await lifecycle.CreateGuestSessionAsync(context.Response, hasWritten: false, ct);

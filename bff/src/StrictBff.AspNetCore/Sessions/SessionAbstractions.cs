@@ -9,10 +9,29 @@ public interface ISessionStore
     Task<bool> TryCreateGuestWithinCapAsync(BffSession session, int maxLiveGuestSessions, CancellationToken ct);
     Task DeleteAsync(string sessionKeyHash, CancellationToken ct);
     Task IndexIdpSessionAsync(string subject, string? sid, string sessionKeyHash, CancellationToken ct);
-    Task<IReadOnlyList<string>> FindByIdpSessionAsync(string subject, string? sid, CancellationToken ct);
+    Task<IReadOnlyList<string>> FindByIdpSessionAsync(string? subject, string? sid, CancellationToken ct);
+
+    Task<BffSession?> TryExtendSlidingAsync(
+        string sessionKeyHash,
+        DateTimeOffset now,
+        DateTimeOffset newSlidingExpiresAt,
+        CancellationToken ct);
+
+    Task<BffSession?> TryMarkGuestWrittenAsync(
+        string sessionKeyHash,
+        DateTimeOffset now,
+        TimeSpan guestWrittenSlidingExpiration,
+        CancellationToken ct);
+
+    Task<BffSession?> TryUpdateTokensAsync(
+        string sessionKeyHash,
+        string encryptedTokens,
+        DateTimeOffset now,
+        CancellationToken ct);
 
     Task<SessionItemWriteResult> TrySetItemAsync(
         string sessionKeyHash,
+        SessionItemNamespace itemNamespace,
         string key,
         string value,
         SessionItemWriteMode mode,
@@ -23,6 +42,7 @@ public interface ISessionStore
 
     Task<SessionItemDeleteResult> TryRemoveItemAsync(
         string sessionKeyHash,
+        SessionItemNamespace itemNamespace,
         string key,
         DateTimeOffset now,
         CancellationToken ct);
@@ -30,28 +50,48 @@ public interface ISessionStore
 
 public interface ISessionDataService
 {
-    Task<SessionItemWriteResult> SetAsync(
+    Task<SessionItemWriteResult> SetServerItemAsync(
         HttpContext context,
         string key,
         string value,
         SessionItemWriteMode? mode = null,
         CancellationToken ct = default);
 
-    Task<SessionItemEntry?> GetAsync(
+    Task<SessionItemEntry?> GetServerItemAsync(
         HttpContext context,
         string key,
         CancellationToken ct = default);
 
-    Task<string?> GetValueAsync(
+    Task<string?> GetServerValueAsync(
         HttpContext context,
         string key,
         CancellationToken ct = default);
 
-    Task<IReadOnlyDictionary<string, SessionItemEntry>?> GetAllAsync(
+    Task<IReadOnlyDictionary<string, SessionItemEntry>?> GetAllServerItemsAsync(
         HttpContext context,
         CancellationToken ct = default);
 
-    Task<SessionItemDeleteResult> RemoveAsync(
+    Task<SessionItemDeleteResult> RemoveServerItemAsync(
+        HttpContext context,
+        string key,
+        CancellationToken ct = default);
+
+    Task<SessionItemWriteResult> SetClientItemAsync(
+        HttpContext context,
+        string key,
+        string value,
+        CancellationToken ct = default);
+
+    Task<SessionItemEntry?> GetClientItemAsync(
+        HttpContext context,
+        string key,
+        CancellationToken ct = default);
+
+    Task<IReadOnlyDictionary<string, SessionItemEntry>?> GetAllClientItemsAsync(
+        HttpContext context,
+        CancellationToken ct = default);
+
+    Task<SessionItemDeleteResult> RemoveClientItemAsync(
         HttpContext context,
         string key,
         CancellationToken ct = default);
@@ -59,7 +99,15 @@ public interface ISessionDataService
 
 public interface IAuthTransactionStore
 {
-    Task<bool> TrySaveWithinCapAsync(string state, AuthTransaction transaction, TimeSpan ttl, int maxPendingTransactions, CancellationToken ct);
+    Task<bool> TrySaveWithinCapAsync(
+        string state,
+        AuthTransaction transaction,
+        string clientPartitionKey,
+        TimeSpan ttl,
+        int maxPendingTransactions,
+        int maxPendingPerClient,
+        CancellationToken ct);
+
     Task<AuthTransaction?> ConsumeAsync(string state, CancellationToken ct);
 }
 

@@ -43,13 +43,11 @@ export const routes: Routes = [
 
 ## Session key/value scoping (`writeOnce` vs `mutable`)
 
-```ts
-// Scope the session to a single named transaction (immutable once set):
-await auth.setSessionItem('tx.primary', 'order-100', 'writeOnce');
-const tx = await auth.getSessionItem('tx.primary'); // readable multiple times
+Write mode and allowed keys are configured on the BFF (`Bff:SessionData:ClientAllowedKeys`); the browser only supplies the value:
 
-// Or track a mutable key across multiple transactions:
-await auth.setSessionItem('tx.active', 'step-1', 'mutable');
-await auth.setSessionItem('tx.active', 'step-2', 'mutable');
-await auth.removeSessionItem('tx.active');
+```ts
+// Write to a BFF-allowlisted key (returns BFF-enforced mode: 'writeOnce' or 'mutable'):
+const result = await auth.setSessionItem('tx.primary', 'order-100');
+const tx = await auth.getSessionItem('tx.primary');
+await auth.removeSessionItem('tx.active'); // 409 Conflict if configured as writeOnce
 ```

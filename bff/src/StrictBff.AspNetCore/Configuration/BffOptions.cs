@@ -12,6 +12,14 @@ public enum FetchMetadataPolicy
     FallbackToOriginAndCsrf,
 }
 
+public enum BffApiPolicy
+{
+    AllowAnonymous,
+    GuestOrAuthenticated,
+    GuestAutoCreate,
+    AuthenticatedOnly,
+}
+
 public sealed class BffOptions
 {
     public const string SectionName = "Bff";
@@ -22,8 +30,10 @@ public sealed class BffOptions
     public string CsrfHeaderValue { get; set; } = "1";
     public FetchMetadataPolicy FetchMetadata { get; set; } = FetchMetadataPolicy.FailClosed;
     public bool EnableHsts { get; set; } = true;
-    public TimeSpan AuthTransactionTtl { get; set; } = TimeSpan.FromMinutes(10);
-    public int MaxPendingAuthTransactions { get; set; } = 5_000;
+    public string? PublicOrigin { get; set; }
+    public TimeSpan AuthTransactionTtl { get; set; } = TimeSpan.FromMinutes(5);
+    public int MaxPendingAuthTransactions { get; set; } = 50_000;
+    public int MaxPendingAuthTransactionsPerIp { get; set; } = 10;
     public TimeSpan AuthenticatedSlidingExpiration { get; set; } = TimeSpan.FromMinutes(30);
     public TimeSpan AuthenticatedAbsoluteExpiration { get; set; } = TimeSpan.FromHours(12);
     public TimeSpan RefreshSkew { get; set; } = TimeSpan.FromSeconds(60);
@@ -32,6 +42,7 @@ public sealed class BffOptions
     public string SignInErrorPath { get; set; } = "/sign-in";
     public string SpaRootElementTag { get; set; } = "app-root";
     public string? SpaDevServerUrl { get; set; }
+    public int MaxDevProxyHtmlBytes { get; set; } = 2 * 1024 * 1024;
     public string DownstreamApiBaseUrl { get; set; } = "https://localhost:5002";
     public List<BffApiRouteOptions> ApiRoutes { get; set; } = [];
     public List<string> KnownProxies { get; set; } = [];
@@ -45,7 +56,7 @@ public sealed class BffApiRouteOptions
 {
     public string RouteId { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
-    public string Policy { get; set; } = "AuthenticatedOnly";
+    public BffApiPolicy Policy { get; set; } = BffApiPolicy.AuthenticatedOnly;
     public int? Order { get; set; }
 }
 
@@ -89,8 +100,25 @@ public enum SessionItemWriteMode
 public sealed class SessionDataOptions
 {
     public bool Enabled { get; set; } = true;
-    public SessionItemWriteMode DefaultWriteMode { get; set; } = SessionItemWriteMode.Mutable;
-    public bool AllowModeOverridePerKey { get; set; } = true;
+
+    /// <summary>Default write mode for server-only ISessionDataService writes when no mode is passed.</summary>
+    public SessionItemWriteMode ServerDefaultWriteMode { get; set; } = SessionItemWriteMode.Mutable;
+
+    /// <summary>
+    /// Explicit server-configured allowlist mapping client-writable keys (exposed via /bff/session/items/*)
+    /// to their BFF-enforced write mode (WriteOnce or Mutable). The browser never chooses write mode.
+    /// </summary>
+    public Dictionary<string, SessionItemWriteMode> ClientAllowedKeys { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// When false (default), only keys explicitly present in ClientAllowedKeys may be written via /bff/session/items/*.
+    /// When true, unlisted keys are also permitted using ClientDefaultWriteMode (still BFF-enforced, never caller-chosen).
+    /// </summary>
+    public bool AllowUnlistedClientKeys { get; set; } = false;
+
+    /// <summary>BFF-enforced write mode applied to unlisted client keys when AllowUnlistedClientKeys is true.</summary>
+    public SessionItemWriteMode ClientDefaultWriteMode { get; set; } = SessionItemWriteMode.WriteOnce;
+
     public int MaxKeysPerSession { get; set; } = 32;
     public int MaxKeyLength { get; set; } = 64;
     public int MaxValueLength { get; set; } = 2_048;

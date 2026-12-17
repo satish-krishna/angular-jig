@@ -76,6 +76,7 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
         {
             var values = new Dictionary<string, string?>
             {
+                ["AllowedHosts"] = "app.test",
                 ["Bff:DownstreamApiBaseUrl"] = DownstreamBaseUrl,
                 ["Bff:SpaDevServerUrl"] = SpaDevServerUrl ?? "",
                 ["Bff:FetchMetadata"] = "FailClosed",
