@@ -54,6 +54,10 @@ jobs:
         working-directory: bff
         run: dotnet test BffHost.sln --configuration Release --no-build --verbosity normal
 
+      - name: Verify StrictBff.AspNetCore NuGet packaging
+        working-directory: bff
+        run: dotnet pack src/StrictBff.AspNetCore/StrictBff.AspNetCore.csproj --configuration Release --no-build --output /tmp/strictbff-nupkg
+
   angular-constitution-gates:
     name: Angular Constitution, Unit Tests & Browser Checks
     runs-on: ubuntu-latest
@@ -67,6 +71,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Typecheck @angular-jig/bff-auth library standalone
+        run: npx tsc -p libs/bff-auth/tsconfig.lib.json --noEmit
 
       - name: Lint & style gates (28 house rules)
         run: npm run lint

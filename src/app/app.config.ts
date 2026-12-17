@@ -1,8 +1,5 @@
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import {
   ApplicationConfig,
-  inject,
-  provideAppInitializer,
   provideBrowserGlobalErrorListeners,
 } from '@angular/core';
 import { provideRouter } from '@angular/router';
@@ -33,15 +30,18 @@ import {
   lucideLogOut,
   lucideUser,
 } from '@ng-icons/lucide';
+import { provideBffAuth } from '@angular-jig/bff-auth';
 import { routes } from './app.routes';
-import { AuthSessionService } from './auth/auth-session.service';
-import { bffHttpInterceptor } from './auth/bff-http.interceptor';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
-    provideHttpClient(withInterceptors([bffHttpInterceptor])),
-    provideAppInitializer(() => inject(AuthSessionService).bootstrap()),
+    provideBffAuth({
+      signInRoute: '/sign-in',
+      allowLoopbackStandalone: true,
+      standaloneDisplayName: 'Hero Command',
+      standaloneSubtext: 'admin@heroops.local',
+    }),
     provideRouter(routes),
     provideSpartanHlm(),
     provideIcons({

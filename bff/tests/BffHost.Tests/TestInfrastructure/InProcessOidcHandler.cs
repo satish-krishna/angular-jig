@@ -5,7 +5,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using BffHost.Sessions;
+using StrictBff.AspNetCore.Sessions;
 using Microsoft.IdentityModel.Tokens;
 
 namespace BffHost.Tests.TestInfrastructure;

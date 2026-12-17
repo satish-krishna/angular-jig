@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using BffHost.Configuration;
-using BffHost.Oidc;
-using BffHost.Sessions;
+using StrictBff.AspNetCore.Configuration;
+using StrictBff.AspNetCore.Oidc;
+using StrictBff.AspNetCore.Sessions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;

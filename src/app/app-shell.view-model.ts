@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/common';
 import { Injectable, computed, effect, inject } from '@angular/core';
-import { AuthSessionService } from './auth/auth-session.service';
+import { AuthSessionService } from '@angular-jig/bff-auth';
 import { PreferencesService } from './preferences/preferences.service';
 
 @Injectable()

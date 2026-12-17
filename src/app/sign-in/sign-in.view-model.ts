@@ -1,7 +1,7 @@
 import { Injectable, computed, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
-import { AuthSessionService, normalizeLocalReturnUrl } from '../auth/auth-session.service';
+import { AuthSessionService, normalizeLocalReturnUrl } from '@angular-jig/bff-auth';
 
 @Injectable()
 export class SignInViewModel {

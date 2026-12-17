@@ -1,0 +1,36 @@
+# StrictBff.AspNetCore
+
+Drop-in `.NET 10` ASP.NET Core + YARP Backend-for-Frontend (BFF) library for single-origin SPAs.
+
+## Features
+
+- **Zero tokens in the browser** (including logout — no `id_token_hint`), hashed session keys (`SHA-256`), and per-session Data Protection token encryption.
+- **100% `SameSite=Strict` `__Host-` cookies** (`__Host-bff_session` and per-transaction `__Host-bff_tx_{txKey}`) with a same-origin OAuth PKCE callback trampoline and duplicate-cookie rejection.
+- **Dual Lazy & Eager Guest sessions** with bounded allocation (IPv4/IPv6 `/64` rate limits, live guest and pending transaction caps, 30-minute untouched-guest idle TTL, and BFF-signed Guest JWTs downstream).
+- **UI-only endpoint guard** (`Sec-Fetch-*`, `X-CSRF: 1` on reads and writes, `Origin` validation, pre-routing path normalization, bidirectional YARP header/cookie hygiene).
+- **Per-request CSP nonces** stamped onto SPA `index.html` (`ngCspNonce` + `<script>`/`<style>` nonces) with `Cache-Control: no-store` and HSTS.
+
+## Quick start
+
+```csharp
+using StrictBff.AspNetCore;
+using StrictBff.AspNetCore.Configuration;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services
+    .AddStrictBff(builder.Configuration.GetSection(BffOptions.SectionName));
+    // Optional overrides for multi-pod / custom apps:
+    // .AddSessionStore<RedisSessionStore>()
+    // .AddAuthTransactionStore<RedisAuthTransactionStore>()
+    // .AddRefreshLock<RedisSessionRefreshLock>()
+    // .AddJtiReplayCache<RedisJtiReplayCache>()
+    // .AddGuestUpgradeHandler<MyGuestUpgradeHandler>();
+
+var app = builder.Build();
+
+app.UseStrictBff();
+app.MapStrictBff();
+
+app.Run();
+```

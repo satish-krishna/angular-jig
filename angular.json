@@ -84,6 +84,20 @@
           "builder": "@angular/build:unit-test"
         }
       }
+    },
+    "bff-auth": {
+      "projectType": "library",
+      "root": "libs/bff-auth",
+      "sourceRoot": "libs/bff-auth/src",
+      "architect": {
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "buildTarget": "angular-jig:build:development",
+            "tsConfig": "libs/bff-auth/tsconfig.spec.json"
+          }
+        }
+      }
     }
   }
 }

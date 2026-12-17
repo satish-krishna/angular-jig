@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const BFF_SRC = join(ROOT, 'bff', 'src');
-const ANGULAR_AUTH = join(ROOT, 'src', 'app', 'auth');
+const ANGULAR_AUTH_LIB = join(ROOT, 'libs', 'bff-auth', 'src');
+const ANGULAR_APP = join(ROOT, 'src', 'app');
 
 function walk(dir, ext) {
   const results = [];
@@ -45,7 +46,7 @@ function checkPattern(file, content, regex, rule, reason) {
   }
 }
 
-// 1. Backend BFF & Downstream API invariants
+// 1. Backend BFF library, host, and Downstream API invariants
 const csFiles = walk(BFF_SRC, '.cs');
 for (const file of csFiles) {
   const rel = relative(ROOT, file);
@@ -64,8 +65,14 @@ for (const file of csFiles) {
     checkPattern(file, content, /Cookies\.(Append|Delete)\s*\(/, 'single-cookie-choke-point', 'All cookies must be issued/cleared exclusively through BffCookieService.');
   }
 
-  // 2. Every mapped endpoint in BffHost must declare RequireUiXhr() or AllowProtocolException(...)
-  if (rel.startsWith('bff/src/BffHost/Endpoints/') || rel === 'bff/src/BffHost/Program.cs') {
+  // 2. Every mapped endpoint in StrictBff.AspNetCore or BffHost must declare RequireUiXhr() or AllowProtocolException(...)
+  const isBffEndpointFile =
+    rel.startsWith('bff/src/StrictBff.AspNetCore/Endpoints/') ||
+    rel === 'bff/src/StrictBff.AspNetCore/StrictBffExtensions.cs' ||
+    rel.startsWith('bff/src/BffHost/Endpoints/') ||
+    rel === 'bff/src/BffHost/Program.cs';
+
+  if (isBffEndpointFile) {
     const mapMatches = [...content.matchAll(/app\.(MapGet|MapPost|MapPut|MapDelete|MapPatch|MapMethods|MapFallback)\s*\(/g)];
     for (const match of mapMatches) {
       const start = match.index;
@@ -86,13 +93,21 @@ for (const file of csFiles) {
   }
 }
 
-// 3. Frontend Angular auth token-isolation invariants
-const authTsFiles = walk(ANGULAR_AUTH, '.ts').filter((f) => !f.endsWith('.spec.ts'));
-for (const file of authTsFiles) {
+// 3. Frontend Angular auth library (@angular-jig/bff-auth) token-isolation invariants
+const authLibTsFiles = walk(ANGULAR_AUTH_LIB, '.ts').filter((f) => !f.endsWith('.spec.ts'));
+for (const file of authLibTsFiles) {
   const content = readFileSync(file, 'utf8');
-  checkPattern(file, content, /\b(localStorage|sessionStorage)\b/, 'no-browser-token-storage', 'Auth layer must never touch localStorage or sessionStorage (ADR-0001).');
-  checkPattern(file, content, /document\.cookie/, 'no-js-cookie-access', 'Auth layer must never read or write cookies from JS (ADR-0001).');
+  checkPattern(file, content, /\b(localStorage|sessionStorage)\b/, 'no-browser-token-storage', 'Auth library must never touch localStorage or sessionStorage (ADR-0001).');
+  checkPattern(file, content, /document\.cookie/, 'no-js-cookie-access', 'Auth library must never read or write cookies from JS (ADR-0001).');
   checkPattern(file, content, /['"]Authorization['"]\s*:/i, 'no-browser-bearer-headers', 'Angular must never attach Authorization headers; BffHost owns all tokens (ADR-0001).');
+}
+
+// 4. App-wide JS cookie and Bearer-header isolation invariants
+const appTsFiles = walk(ANGULAR_APP, '.ts').filter((f) => !f.endsWith('.spec.ts'));
+for (const file of appTsFiles) {
+  const content = readFileSync(file, 'utf8');
+  checkPattern(file, content, /document\.cookie/, 'no-js-cookie-access', 'Angular app must never read or write cookies from JS (ADR-0001).');
+  checkPattern(file, content, /['"]Authorization['"]\s*:/i, 'no-browser-bearer-headers', 'Angular app must never attach Authorization headers; BffHost owns all tokens (ADR-0001).');
 }
 
 if (failures.length > 0) {
@@ -105,4 +120,6 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log(`BFF security guardrail check passed (${csFiles.length} C# files, ${authTsFiles.length} Angular auth files).`);
+console.log(
+  `BFF security guardrail check passed (${csFiles.length} C# files, ${authLibTsFiles.length} @angular-jig/bff-auth files, ${appTsFiles.length} app files).`
+);

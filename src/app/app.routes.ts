@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { requireAuthenticatedGuard, requireGuestOrAuthGuard } from './auth/auth.guards';
+import { requireAuthenticatedGuard, requireGuestOrAuthGuard } from '@angular-jig/bff-auth';
 
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
