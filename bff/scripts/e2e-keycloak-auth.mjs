@@ -139,12 +139,14 @@ async function assertNoBrowserTokens(page, stage) {
   }
 }
 
+let browser = null;
+
 try {
   await waitForHttp(`${API_ORIGIN}/api/public/ping`, 'SampleDownstreamApi', 40, 250);
   await waitForHttps(`${BFF_ORIGIN}/sign-in`, 'BffHost', 40, 250);
   console.log(`SampleDownstreamApi (${API_ORIGIN}) and BffHost (${BFF_ORIGIN}) are ready.`);
 
-  const browser = await chromium.launch();
+  browser = await chromium.launch();
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await context.newPage();
 
@@ -337,7 +339,6 @@ try {
   cspViolations.push(...postLogoutViolations);
   assert(cspViolations.length === 0, `CSP violations detected during Keycloak E2E flow: ${JSON.stringify(cspViolations)}`);
 
-  await browser.close();
   console.log(
     `Keycloak E2E auth test PASSED: anonymous -> lazy guest -> cross-site SameSite=Strict PKCE login (${assetsRes.body.ownerSub}) -> rotated session -> downstream private assets -> zero-token isolation -> zero-id_token_hint logout.`,
   );
@@ -347,6 +348,9 @@ try {
   if (apiLogs.length > 0) console.error('\n--- SampleDownstreamApi logs ---\n' + apiLogs.slice(-40).join('\n'));
   process.exitCode = 1;
 } finally {
+  if (browser) {
+    await browser.close().catch(() => {});
+  }
   bffProc.kill('SIGTERM');
   apiProc.kill('SIGTERM');
 }
