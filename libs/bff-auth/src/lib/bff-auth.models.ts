@@ -39,3 +39,36 @@ export interface AuthSessionState {
   readonly guestUpgradeStatus: string | null;
   readonly bffUnavailable: boolean;
 }
+
+export type SessionItemWriteMode = 'writeOnce' | 'mutable';
+
+export interface SessionItem {
+  readonly key: string;
+  readonly value: string;
+  readonly mode: SessionItemWriteMode;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export type SessionItemWriteStatus =
+  | 'created'
+  | 'updated'
+  | 'already_set'
+  | 'capacity_reached'
+  | 'forbidden'
+  | 'unauthorized'
+  | 'invalid'
+  | 'error';
+
+export interface SessionItemWriteResult {
+  readonly ok: boolean;
+  readonly status: SessionItemWriteStatus;
+  readonly item?: SessionItem;
+  readonly error?: string;
+}
+
+export interface SessionItemDeleteResult {
+  readonly ok: boolean;
+  readonly status: 'deleted' | 'not_found' | 'immutable_write_once' | 'unauthorized' | 'forbidden' | 'error';
+  readonly error?: string;
+}

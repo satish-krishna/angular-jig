@@ -145,4 +145,51 @@ describe('@angular-jig/bff-auth AuthSessionService', () => {
     expect(normalizeLocalReturnUrl('/bad%0Aline')).toBe('/');
     expect(normalizeLocalReturnUrl('/missions?tab=1')).toBe('/missions?tab=1');
   });
+
+  it('stores, reads, and removes session key/value items in writeOnce and mutable modes', async () => {
+    const item = {
+      key: 'tx.primary',
+      value: 'order-100',
+      mode: 'writeOnce' as const,
+      createdAt: '2026-12-17T00:00:00Z',
+      updatedAt: '2026-12-17T00:00:00Z',
+    };
+
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(item, 201))
+      .mockResolvedValueOnce(jsonResponse(item, 200))
+      .mockResolvedValueOnce(jsonResponse({ error: 'session_item_write_once' }, 409))
+      .mockResolvedValueOnce(jsonResponse({ items: [item] }, 200))
+      .mockResolvedValueOnce(jsonResponse({ error: 'session_item_write_once' }, 409))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    TestBed.configureTestingModule({
+      providers: [{ provide: DOCUMENT, useValue: createMockDocument('app.example.com', fetchMock) }],
+    });
+
+    const service = TestBed.inject(AuthSessionService);
+
+    const created = await service.setSessionItem('tx.primary', 'order-100', 'writeOnce');
+    expect(created.ok).toBe(true);
+    expect(created.status).toBe('created');
+    expect(created.item?.value).toBe('order-100');
+
+    const loaded = await service.getSessionItem('tx.primary');
+    expect(loaded?.value).toBe('order-100');
+
+    const conflict = await service.setSessionItem('tx.primary', 'order-200', 'writeOnce');
+    expect(conflict.ok).toBe(false);
+    expect(conflict.status).toBe('already_set');
+
+    const all = await service.getSessionItems();
+    expect(all).toHaveLength(1);
+
+    const immutableDel = await service.removeSessionItem('tx.primary');
+    expect(immutableDel.ok).toBe(false);
+    expect(immutableDel.status).toBe('immutable_write_once');
+
+    const mutableDel = await service.removeSessionItem('tx.active');
+    expect(mutableDel.ok).toBe(true);
+    expect(mutableDel.status).toBe('deleted');
+  });
 });

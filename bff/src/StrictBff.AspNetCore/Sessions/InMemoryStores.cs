@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
+using StrictBff.AspNetCore.Configuration;
 
 namespace StrictBff.AspNetCore.Sessions;
 
@@ -9,6 +10,7 @@ public sealed class InMemorySessionStore(TimeProvider timeProvider) : ISessionSt
     private readonly ConcurrentDictionary<string, BffSession> _sessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _idpIndex = new(StringComparer.Ordinal);
     private readonly object _guestCapGate = new();
+    private readonly object _itemGate = new();
 
     public Task<BffSession?> GetAsync(string sessionKeyHash, CancellationToken ct)
     {
@@ -98,6 +100,143 @@ public sealed class InMemorySessionStore(TimeProvider timeProvider) : ISessionSt
         }
 
         return Task.FromResult<IReadOnlyList<string>>(set.Keys.ToList());
+    }
+
+    public Task<SessionItemWriteResult> TrySetItemAsync(
+        string sessionKeyHash,
+        string key,
+        string value,
+        SessionItemWriteMode mode,
+        int maxKeysPerSession,
+        TimeSpan guestWrittenSlidingExpiration,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        lock (_itemGate)
+        {
+            if (!_sessions.TryGetValue(sessionKeyHash, out var session))
+            {
+                return Task.FromResult(new SessionItemWriteResult(SessionItemWriteStatus.SessionNotFound, null, "session_required"));
+            }
+
+            if (IsExpired(session, now))
+            {
+                _sessions.TryRemove(sessionKeyHash, out _);
+                return Task.FromResult(new SessionItemWriteResult(SessionItemWriteStatus.SessionNotFound, null, "session_required"));
+            }
+
+            var existingItems = session.SafeItems;
+            if (existingItems.TryGetValue(key, out var existing))
+            {
+                if (existing.Mode == SessionItemWriteMode.WriteOnce)
+                {
+                    return Task.FromResult(new SessionItemWriteResult(
+                        SessionItemWriteStatus.AlreadySet,
+                        existing,
+                        "session_item_write_once"));
+                }
+
+                var updatedDict = new Dictionary<string, SessionItemEntry>(existingItems, StringComparer.Ordinal);
+                var updatedEntry = existing with
+                {
+                    Value = value,
+                    Mode = mode,
+                    UpdatedAt = now,
+                };
+                updatedDict[key] = updatedEntry;
+
+                _sessions[sessionKeyHash] = ApplyItemWriteToSession(session, updatedDict, guestWrittenSlidingExpiration, now);
+                return Task.FromResult(new SessionItemWriteResult(SessionItemWriteStatus.Updated, updatedEntry));
+            }
+
+            if (existingItems.Count >= maxKeysPerSession)
+            {
+                return Task.FromResult(new SessionItemWriteResult(
+                    SessionItemWriteStatus.CapacityReached,
+                    null,
+                    "session_item_capacity_reached"));
+            }
+
+            var nextDict = new Dictionary<string, SessionItemEntry>(existingItems, StringComparer.Ordinal);
+            var createdEntry = new SessionItemEntry(value, mode, now, now);
+            nextDict[key] = createdEntry;
+
+            _sessions[sessionKeyHash] = ApplyItemWriteToSession(session, nextDict, guestWrittenSlidingExpiration, now);
+            return Task.FromResult(new SessionItemWriteResult(SessionItemWriteStatus.Created, createdEntry));
+        }
+    }
+
+    public Task<SessionItemDeleteResult> TryRemoveItemAsync(
+        string sessionKeyHash,
+        string key,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        lock (_itemGate)
+        {
+            if (!_sessions.TryGetValue(sessionKeyHash, out var session))
+            {
+                return Task.FromResult(new SessionItemDeleteResult(SessionItemDeleteStatus.SessionNotFound, "session_required"));
+            }
+
+            if (IsExpired(session, now))
+            {
+                _sessions.TryRemove(sessionKeyHash, out _);
+                return Task.FromResult(new SessionItemDeleteResult(SessionItemDeleteStatus.SessionNotFound, "session_required"));
+            }
+
+            var existingItems = session.SafeItems;
+            if (!existingItems.TryGetValue(key, out var existing))
+            {
+                return Task.FromResult(new SessionItemDeleteResult(SessionItemDeleteStatus.NotFound, "session_item_not_found"));
+            }
+
+            if (existing.Mode == SessionItemWriteMode.WriteOnce)
+            {
+                return Task.FromResult(new SessionItemDeleteResult(SessionItemDeleteStatus.ImmutableWriteOnce, "session_item_write_once"));
+            }
+
+            var nextDict = new Dictionary<string, SessionItemEntry>(existingItems, StringComparer.Ordinal);
+            nextDict.Remove(key);
+
+            _sessions[sessionKeyHash] = session with
+            {
+                Items = nextDict,
+                LastAccessedAt = now,
+            };
+
+            return Task.FromResult(new SessionItemDeleteResult(SessionItemDeleteStatus.Deleted));
+        }
+    }
+
+    private static BffSession ApplyItemWriteToSession(
+        BffSession session,
+        IReadOnlyDictionary<string, SessionItemEntry> items,
+        TimeSpan guestWrittenSlidingExpiration,
+        DateTimeOffset now)
+    {
+        if (session.Kind == SessionKind.Guest && !session.HasWritten)
+        {
+            var extendedSliding = now.Add(guestWrittenSlidingExpiration);
+            if (extendedSliding > session.AbsoluteExpiresAt)
+            {
+                extendedSliding = session.AbsoluteExpiresAt;
+            }
+
+            return session with
+            {
+                Items = items,
+                HasWritten = true,
+                LastAccessedAt = now,
+                SlidingExpiresAt = extendedSliding,
+            };
+        }
+
+        return session with
+        {
+            Items = items,
+            LastAccessedAt = now,
+        };
     }
 
     private static bool IsExpired(BffSession session, DateTimeOffset now) =>

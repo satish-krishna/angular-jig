@@ -34,3 +34,12 @@ app.MapStrictBff();
 
 app.Run();
 ```
+
+## Session key/value scoping (`WriteOnce` vs `Mutable`)
+
+Each active session (guest or authenticated) supports bounded server-side key/value storage in two consumer-selectable modes:
+
+- **`SessionItemWriteMode.WriteOnce`**: Set once and read multiple times (subsequent overwrites, mode downgrades, or deletes return `409 Conflict`). Ideal for pinning a session to a single named transaction.
+- **`SessionItemWriteMode.Mutable`**: Set, update, delete, and read multiple times. Ideal for multi-transaction sessions.
+
+Consumers choose globally via `Bff:SessionData` (`DefaultWriteMode`, `AllowModeOverridePerKey`, `MaxKeysPerSession`) or per key via `ISessionDataService` on the backend and `PUT`/`GET`/`DELETE /bff/session/items/{key}` (UI-guarded) from the SPA.

@@ -176,6 +176,7 @@ public static class StrictBffExtensions
         services.TryAddSingleton<IGuestDownstreamAuthStrategy, SignedGuestJwtAuthStrategy>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IGuestUpgradeHandler, DefaultGuestUpgradeHandler>());
         services.TryAddScoped<SessionLifecycleService>();
+        services.TryAddScoped<ISessionDataService, SessionDataService>();
 
         services.AddRateLimiter(limiterOptions =>
         {

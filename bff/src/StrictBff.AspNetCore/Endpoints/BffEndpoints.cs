@@ -79,6 +79,114 @@ public static class BffEndpoints
         })
         .RequireUiXhr();
 
+        app.MapGet("/bff/session/items", async (
+            HttpContext context,
+            ISessionDataService sessionData,
+            IOptions<BffOptions> options,
+            CancellationToken ct) =>
+        {
+            if (!options.Value.SessionData.Enabled)
+            {
+                return Results.Json(new { error = "session_data_disabled" }, statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            var items = await sessionData.GetAllAsync(context, ct);
+            if (items is null)
+            {
+                return Results.Json(new { error = "session_required" }, statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            var dtos = items
+                .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                .Select(kv => SessionDataService.ToDto(kv.Key, kv.Value))
+                .ToList();
+            return Results.Ok(new SessionItemsListResponse(dtos));
+        })
+        .RequireUiXhr();
+
+        app.MapGet("/bff/session/items/{key}", async (
+            string key,
+            HttpContext context,
+            ISessionDataService sessionData,
+            SessionLifecycleService lifecycle,
+            IOptions<BffOptions> options,
+            CancellationToken ct) =>
+        {
+            if (!options.Value.SessionData.Enabled)
+            {
+                return Results.Json(new { error = "session_data_disabled" }, statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            if (!SessionDataService.IsValidKey(key, options.Value.SessionData.MaxKeyLength))
+            {
+                return Results.BadRequest(new { error = "invalid_session_item_key" });
+            }
+
+            var session = await lifecycle.GetCurrentSessionAsync(context, extendSliding: true, ct);
+            if (session is null)
+            {
+                return Results.Json(new { error = "session_required" }, statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            var entry = await sessionData.GetAsync(context, key, ct);
+            return entry is null
+                ? Results.NotFound(new { error = "session_item_not_found" })
+                : Results.Ok(SessionDataService.ToDto(key, entry));
+        })
+        .RequireUiXhr();
+
+        app.MapPut("/bff/session/items/{key}", async (
+            string key,
+            SetSessionItemRequest request,
+            HttpContext context,
+            ISessionDataService sessionData,
+            CancellationToken ct) =>
+        {
+            if (!SessionDataService.TryParseWriteMode(request.Mode, out var parsedMode))
+            {
+                return Results.BadRequest(new { error = "invalid_session_item_mode" });
+            }
+
+            if (request.Value is null)
+            {
+                return Results.BadRequest(new { error = "invalid_session_item_value" });
+            }
+
+            var result = await sessionData.SetAsync(context, key, request.Value, parsedMode, ct);
+            return result.Status switch
+            {
+                SessionItemWriteStatus.Created => Results.Created(
+                    $"/bff/session/items/{Uri.EscapeDataString(key)}",
+                    SessionDataService.ToDto(key, result.Entry!)),
+                SessionItemWriteStatus.Updated => Results.Ok(SessionDataService.ToDto(key, result.Entry!)),
+                SessionItemWriteStatus.AlreadySet => Results.Conflict(new { error = result.Error ?? "session_item_write_once" }),
+                SessionItemWriteStatus.CapacityReached => Results.Conflict(new { error = result.Error ?? "session_item_capacity_reached" }),
+                SessionItemWriteStatus.SessionNotFound => Results.Json(new { error = result.Error ?? "session_required" }, statusCode: StatusCodes.Status401Unauthorized),
+                SessionItemWriteStatus.Disabled or SessionItemWriteStatus.ModeNotAllowed => Results.Json(new { error = result.Error ?? "forbidden" }, statusCode: StatusCodes.Status403Forbidden),
+                _ => Results.BadRequest(new { error = result.Error ?? "invalid_request" }),
+            };
+        })
+        .RequireUiXhr();
+
+        app.MapDelete("/bff/session/items/{key}", async (
+            string key,
+            HttpContext context,
+            ISessionDataService sessionData,
+            CancellationToken ct) =>
+        {
+            var result = await sessionData.RemoveAsync(context, key, ct);
+            return result.Status switch
+            {
+                SessionItemDeleteStatus.Deleted => Results.NoContent(),
+                SessionItemDeleteStatus.NotFound => Results.NotFound(new { error = result.Error ?? "session_item_not_found" }),
+                SessionItemDeleteStatus.ImmutableWriteOnce => Results.Conflict(new { error = result.Error ?? "session_item_write_once" }),
+                SessionItemDeleteStatus.SessionNotFound => Results.Json(new { error = result.Error ?? "session_required" }, statusCode: StatusCodes.Status401Unauthorized),
+                SessionItemDeleteStatus.Disabled => Results.Json(new { error = result.Error ?? "session_data_disabled" }, statusCode: StatusCodes.Status403Forbidden),
+                _ => Results.BadRequest(new { error = result.Error ?? "invalid_request" }),
+            };
+        })
+        .RequireUiXhr();
+
         app.MapPost("/bff/guest", async (
             HttpContext context,
             SessionLifecycleService lifecycle,

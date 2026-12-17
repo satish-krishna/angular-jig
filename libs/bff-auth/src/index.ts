@@ -4,6 +4,11 @@ export {
   type BffLogoutResponse,
   type BffSessionResponse,
   type GuestPolicy,
+  type SessionItem,
+  type SessionItemDeleteResult,
+  type SessionItemWriteMode,
+  type SessionItemWriteResult,
+  type SessionItemWriteStatus,
   type SessionKind,
   type UserProfile,
 } from './lib/bff-auth.models';

@@ -5,6 +5,10 @@ import type {
   AuthSessionState,
   BffLogoutResponse,
   BffSessionResponse,
+  SessionItem,
+  SessionItemDeleteResult,
+  SessionItemWriteMode,
+  SessionItemWriteResult,
 } from './bff-auth.models';
 
 const DEFAULT_GUEST_POLICY = {
@@ -239,6 +243,155 @@ export class AuthSessionService {
         kind: 'anonymous',
         bffUnavailable: true,
       });
+    }
+  }
+
+  async setSessionItem(
+    key: string,
+    value: string,
+    mode?: SessionItemWriteMode,
+  ): Promise<SessionItemWriteResult> {
+    if (!this.view?.fetch) {
+      return { ok: false, status: 'error', error: 'fetch_unavailable' };
+    }
+
+    try {
+      const response = await this.view.fetch(
+        `${this.basePath}/session/items/${encodeURIComponent(key)}`,
+        {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            [this.config.csrfHeaderName]: this.config.csrfHeaderValue,
+          },
+          body: JSON.stringify(mode ? { value, mode } : { value }),
+        },
+      );
+
+      const contentType = response.headers.get('content-type') ?? '';
+      const payload = contentType.includes('application/json')
+        ? ((await response.json()) as Partial<SessionItem> & { error?: string })
+        : {};
+
+      if (response.status === 201) {
+        return { ok: true, status: 'created', item: payload as SessionItem };
+      }
+      if (response.ok) {
+        return { ok: true, status: 'updated', item: payload as SessionItem };
+      }
+      if (response.status === 409) {
+        const status = payload.error === 'session_item_capacity_reached' ? 'capacity_reached' : 'already_set';
+        return { ok: false, status, error: payload.error ?? 'session_item_write_once' };
+      }
+      if (response.status === 401) {
+        return { ok: false, status: 'unauthorized', error: payload.error ?? 'session_required' };
+      }
+      if (response.status === 403) {
+        return { ok: false, status: 'forbidden', error: payload.error ?? 'forbidden' };
+      }
+      if (response.status === 400) {
+        return { ok: false, status: 'invalid', error: payload.error ?? 'invalid_request' };
+      }
+      return { ok: false, status: 'error', error: payload.error ?? 'unexpected_error' };
+    } catch {
+      return { ok: false, status: 'error', error: 'network_error' };
+    }
+  }
+
+  async getSessionItem(key: string): Promise<SessionItem | null> {
+    if (!this.view?.fetch) return null;
+
+    try {
+      const response = await this.view.fetch(
+        `${this.basePath}/session/items/${encodeURIComponent(key)}`,
+        {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers: {
+            Accept: 'application/json',
+            [this.config.csrfHeaderName]: this.config.csrfHeaderValue,
+          },
+        },
+      );
+
+      const contentType = response.headers.get('content-type') ?? '';
+      if (response.ok && contentType.includes('application/json')) {
+        return (await response.json()) as SessionItem;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async getSessionItems(): Promise<readonly SessionItem[]> {
+    if (!this.view?.fetch) return [];
+
+    try {
+      const response = await this.view.fetch(`${this.basePath}/session/items`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: {
+          Accept: 'application/json',
+          [this.config.csrfHeaderName]: this.config.csrfHeaderValue,
+        },
+      });
+
+      const contentType = response.headers.get('content-type') ?? '';
+      if (response.ok && contentType.includes('application/json')) {
+        const payload = (await response.json()) as { items?: SessionItem[] };
+        return payload.items ?? [];
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  }
+
+  async removeSessionItem(key: string): Promise<SessionItemDeleteResult> {
+    if (!this.view?.fetch) {
+      return { ok: false, status: 'error', error: 'fetch_unavailable' };
+    }
+
+    try {
+      const response = await this.view.fetch(
+        `${this.basePath}/session/items/${encodeURIComponent(key)}`,
+        {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: {
+            Accept: 'application/json',
+            [this.config.csrfHeaderName]: this.config.csrfHeaderValue,
+          },
+        },
+      );
+
+      if (response.status === 204 || response.ok) {
+        return { ok: true, status: 'deleted' };
+      }
+
+      const contentType = response.headers.get('content-type') ?? '';
+      const payload = contentType.includes('application/json')
+        ? ((await response.json()) as { error?: string })
+        : {};
+
+      if (response.status === 404) {
+        return { ok: false, status: 'not_found', error: payload.error ?? 'session_item_not_found' };
+      }
+      if (response.status === 409) {
+        return { ok: false, status: 'immutable_write_once', error: payload.error ?? 'session_item_write_once' };
+      }
+      if (response.status === 401) {
+        return { ok: false, status: 'unauthorized', error: payload.error ?? 'session_required' };
+      }
+      if (response.status === 403) {
+        return { ok: false, status: 'forbidden', error: payload.error ?? 'forbidden' };
+      }
+      return { ok: false, status: 'error', error: payload.error ?? 'unexpected_error' };
+    } catch {
+      return { ok: false, status: 'error', error: 'network_error' };
     }
   }
 
