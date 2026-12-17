@@ -1,5 +1,4 @@
 using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -15,6 +14,8 @@ namespace BffHost.Oidc;
 
 public sealed record PkcePair(string CodeVerifier, string CodeChallenge);
 
+public sealed record CodeExchangeResult(TokenSet Tokens, string? RawIdToken);
+
 public sealed record IdTokenValidationResult(UserProfile Profile, string? SessionId);
 
 public sealed record LogoutTokenValidationResult(string? Subject, string? SessionId);
@@ -26,22 +27,21 @@ public sealed class OidcClientService
 
     private readonly BffOptions _options;
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IJtiReplayCache _jtiReplayCache;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<OidcClientService> _logger;
-    private readonly IConfigurationManager<OpenIdConnectConfiguration> _configurationManager;
-    private readonly SemaphoreSlim _clientCredsLock = new(1, 1);
-
-    private string? _cachedClientCredentialsToken;
-    private DateTimeOffset _cachedClientCredentialsExpiresAt;
+    private readonly ConfigurationManager<OpenIdConnectConfiguration> _configurationManager;
 
     public OidcClientService(
         IOptions<BffOptions> options,
         IHttpClientFactory httpClientFactory,
+        IJtiReplayCache jtiReplayCache,
         TimeProvider timeProvider,
         ILogger<OidcClientService> logger)
     {
         _options = options.Value;
         _httpClientFactory = httpClientFactory;
+        _jtiReplayCache = jtiReplayCache;
         _timeProvider = timeProvider;
         _logger = logger;
 
@@ -56,7 +56,10 @@ public sealed class OidcClientService
         _configurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
             metadataAddress,
             new OpenIdConnectConfigurationRetriever(),
-            retriever);
+            retriever)
+        {
+            RefreshInterval = _options.Oidc.JwksRefreshMinInterval,
+        };
     }
 
     public PkcePair CreatePkcePair()
@@ -100,7 +103,18 @@ public sealed class OidcClientService
         return $"{config.AuthorizationEndpoint}{separator}{queryString}";
     }
 
-    public async Task<TokenSet> ExchangeCodeAsync(
+    public async Task<bool> ValidateCallbackIssuerAsync(string? issParameter, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(issParameter))
+        {
+            return true; // IdP did not send RFC 9207 iss parameter.
+        }
+
+        var config = await _configurationManager.GetConfigurationAsync(ct);
+        return string.Equals(issParameter, config.Issuer, StringComparison.Ordinal);
+    }
+
+    public async Task<CodeExchangeResult> ExchangeCodeAsync(
         string code,
         string codeVerifier,
         string redirectUri,
@@ -121,7 +135,20 @@ public sealed class OidcClientService
             form["client_secret"] = _options.Oidc.ClientSecret;
         }
 
-        return await RequestTokensAsync(config.TokenEndpoint, form, ct);
+        using var client = _httpClientFactory.CreateClient(BackchannelHttpClientName);
+        using var response = await client.PostAsync(config.TokenEndpoint, new FormUrlEncodedContent(form), ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            throw new InvalidOperationException($"OIDC token exchange failed ({(int)response.StatusCode}): {body}");
+        }
+
+        var payload = await response.Content.ReadFromJsonAsync<TokenEndpointResponse>(ct)
+            ?? throw new InvalidOperationException("OIDC token endpoint returned an empty payload.");
+
+        var expiresAt = _timeProvider.GetUtcNow().AddSeconds(Math.Max(1, payload.ExpiresIn));
+        var tokens = new TokenSet(payload.AccessToken, payload.RefreshToken, expiresAt);
+        return new CodeExchangeResult(tokens, payload.IdToken);
     }
 
     public async Task<TokenSet?> RefreshTokenAsync(string refreshToken, CancellationToken ct)
@@ -154,7 +181,6 @@ public sealed class OidcClientService
         return new TokenSet(
             payload.AccessToken,
             payload.RefreshToken ?? refreshToken,
-            payload.IdToken,
             expiresAt);
     }
 
@@ -170,6 +196,7 @@ public sealed class OidcClientService
             ValidIssuer = config.Issuer,
             ValidAudience = _options.Oidc.ClientId,
             IssuerSigningKeys = config.SigningKeys,
+            ValidAlgorithms = _options.Oidc.AllowedJwtAlgorithms,
             ValidateIssuer = true,
             ValidateAudience = true,
             ValidateIssuerSigningKey = true,
@@ -212,10 +239,12 @@ public sealed class OidcClientService
             ValidIssuer = config.Issuer,
             ValidAudience = _options.Oidc.ClientId,
             IssuerSigningKeys = config.SigningKeys,
+            ValidAlgorithms = _options.Oidc.AllowedJwtAlgorithms,
             ValidateIssuer = true,
             ValidateAudience = true,
             ValidateIssuerSigningKey = true,
             ValidateLifetime = true,
+            RequireExpirationTime = true,
             ClockSkew = TimeSpan.FromMinutes(2),
         };
 
@@ -230,6 +259,19 @@ public sealed class OidcClientService
         if (!jwt.Payload.TryGetValue("events", out var eventsObj) || !HasBackchannelLogoutEvent(eventsObj))
         {
             throw new SecurityTokenValidationException("Back-channel logout token missing required event claim.");
+        }
+
+        var jti = jwt.Id;
+        if (string.IsNullOrWhiteSpace(jti))
+        {
+            throw new SecurityTokenValidationException("Back-channel logout token missing required 'jti' claim.");
+        }
+
+        var expiry = new DateTimeOffset(jwt.ValidTo, TimeSpan.Zero).AddMinutes(2);
+        var recorded = await _jtiReplayCache.TryRecordAsync(jti, expiry, ct);
+        if (!recorded)
+        {
+            throw new SecurityTokenValidationException("Back-channel logout token 'jti' replay detected.");
         }
 
         var sub = principal.FindFirst("sub")?.Value;
@@ -283,8 +325,12 @@ public sealed class OidcClientService
         }
     }
 
+    /// <summary>
+    /// Builds RP-Initiated Logout URL WITHOUT id_token_hint so no token ever enters a browser URL.
+    /// Uses client_id, post_logout_redirect_uri, and optional logout_hint.
+    /// </summary>
     public async Task<string?> BuildEndSessionUrlAsync(
-        string? idToken,
+        string? logoutHint,
         string postLogoutRedirectUri,
         CancellationToken ct)
     {
@@ -303,7 +349,7 @@ public sealed class OidcClientService
         {
             ["client_id"] = _options.Oidc.ClientId,
             ["post_logout_redirect_uri"] = postLogoutRedirectUri,
-            ["id_token_hint"] = idToken,
+            ["logout_hint"] = _options.Oidc.IncludeLogoutHint ? logoutHint : null,
         };
 
         var queryString = string.Join('&', query
@@ -312,67 +358,6 @@ public sealed class OidcClientService
 
         var separator = config.EndSessionEndpoint.Contains('?', StringComparison.Ordinal) ? "&" : "?";
         return $"{config.EndSessionEndpoint}{separator}{queryString}";
-    }
-
-    public async Task<string> AcquireClientCredentialsTokenAsync(string scope, CancellationToken ct)
-    {
-        var now = _timeProvider.GetUtcNow();
-        if (_cachedClientCredentialsToken is not null && now < _cachedClientCredentialsExpiresAt - _options.RefreshSkew)
-        {
-            return _cachedClientCredentialsToken;
-        }
-
-        await _clientCredsLock.WaitAsync(ct);
-        try
-        {
-            now = _timeProvider.GetUtcNow();
-            if (_cachedClientCredentialsToken is not null && now < _cachedClientCredentialsExpiresAt - _options.RefreshSkew)
-            {
-                return _cachedClientCredentialsToken;
-            }
-
-            var config = await _configurationManager.GetConfigurationAsync(ct);
-            var form = new Dictionary<string, string>
-            {
-                ["grant_type"] = "client_credentials",
-                ["client_id"] = _options.Oidc.ClientId,
-                ["scope"] = scope,
-            };
-
-            if (!string.IsNullOrEmpty(_options.Oidc.ClientSecret))
-            {
-                form["client_secret"] = _options.Oidc.ClientSecret;
-            }
-
-            var tokenSet = await RequestTokensAsync(config.TokenEndpoint, form, ct);
-            _cachedClientCredentialsToken = tokenSet.AccessToken;
-            _cachedClientCredentialsExpiresAt = tokenSet.AccessTokenExpiresAt;
-            return _cachedClientCredentialsToken;
-        }
-        finally
-        {
-            _clientCredsLock.Release();
-        }
-    }
-
-    private async Task<TokenSet> RequestTokensAsync(
-        string tokenEndpoint,
-        Dictionary<string, string> form,
-        CancellationToken ct)
-    {
-        using var client = _httpClientFactory.CreateClient(BackchannelHttpClientName);
-        using var response = await client.PostAsync(tokenEndpoint, new FormUrlEncodedContent(form), ct);
-        if (!response.IsSuccessStatusCode)
-        {
-            var body = await response.Content.ReadAsStringAsync(ct);
-            throw new InvalidOperationException($"OIDC token exchange failed ({(int)response.StatusCode}): {body}");
-        }
-
-        var payload = await response.Content.ReadFromJsonAsync<TokenEndpointResponse>(ct)
-            ?? throw new InvalidOperationException("OIDC token endpoint returned an empty payload.");
-
-        var expiresAt = _timeProvider.GetUtcNow().AddSeconds(Math.Max(1, payload.ExpiresIn));
-        return new TokenSet(payload.AccessToken, payload.RefreshToken, payload.IdToken, expiresAt);
     }
 
     private static bool HasBackchannelLogoutEvent(object eventsObj)

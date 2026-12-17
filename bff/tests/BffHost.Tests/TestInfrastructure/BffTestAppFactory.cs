@@ -38,23 +38,34 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
     public string DownstreamBaseUrl { get; }
     public GuestSessionMode GuestMode { get; }
     public bool AutoCreateOnApiWrite { get; }
-    public GuestDownstreamAuthMode GuestDownstreamAuth { get; }
+    public int MaxLiveGuestSessions { get; }
+    public int MaxPendingAuthTransactions { get; }
+    public string? WebRootOverride { get; }
 
     public BffTestAppFactory(
         string downstreamBaseUrl,
         GuestSessionMode guestMode = GuestSessionMode.Lazy,
         bool autoCreateOnApiWrite = true,
-        GuestDownstreamAuthMode guestDownstreamAuth = GuestDownstreamAuthMode.SignedGuestJwt)
+        int maxLiveGuestSessions = 10_000,
+        int maxPendingAuthTransactions = 5_000,
+        string? webRootOverride = null)
     {
         DownstreamBaseUrl = downstreamBaseUrl;
         GuestMode = guestMode;
         AutoCreateOnApiWrite = autoCreateOnApiWrite;
-        GuestDownstreamAuth = guestDownstreamAuth;
+        MaxLiveGuestSessions = maxLiveGuestSessions;
+        MaxPendingAuthTransactions = maxPendingAuthTransactions;
+        WebRootOverride = webRootOverride;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Production");
+        if (!string.IsNullOrEmpty(WebRootOverride))
+        {
+            builder.UseWebRoot(WebRootOverride);
+        }
+
         builder.ConfigureAppConfiguration((_, config) =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -62,16 +73,20 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
                 ["Bff:DownstreamApiBaseUrl"] = DownstreamBaseUrl,
                 ["Bff:SpaDevServerUrl"] = "",
                 ["Bff:FetchMetadata"] = "FailClosed",
+                ["Bff:EnableHsts"] = "true",
+                ["Bff:MaxPendingAuthTransactions"] = MaxPendingAuthTransactions.ToString(),
                 ["Bff:Oidc:Authority"] = InProcessOidcHandler.Issuer,
                 ["Bff:Oidc:ClientId"] = InProcessOidcHandler.ClientId,
                 ["Bff:Oidc:ClientSecret"] = InProcessOidcHandler.ClientSecret,
                 ["Bff:Oidc:RequireHttpsMetadata"] = "true",
+                ["Bff:Oidc:IncludeLogoutHint"] = "true",
                 ["Bff:Guest:Enabled"] = "true",
                 ["Bff:Guest:Mode"] = GuestMode.ToString(),
                 ["Bff:Guest:AutoCreateOnApiWrite"] = AutoCreateOnApiWrite.ToString(),
-                ["Bff:Guest:DownstreamAuth"] = GuestDownstreamAuth.ToString(),
+                ["Bff:Guest:MaxLiveGuestSessions"] = MaxLiveGuestSessions.ToString(),
                 ["Bff:RateLimits:GuestPermitLimitPerMinute"] = "1000",
                 ["Bff:RateLimits:LoginPermitLimitPerMinute"] = "1000",
+                ["Bff:RateLimits:BackchannelLogoutPermitLimitPerMinute"] = "1000",
             });
         });
 

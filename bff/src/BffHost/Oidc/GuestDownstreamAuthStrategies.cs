@@ -33,46 +33,27 @@ public sealed class GuestJwtSigningKeyProvider : IDisposable
     public void Dispose() => _rsa.Dispose();
 }
 
-public sealed class ConfiguredGuestDownstreamAuthStrategy(
+/// <summary>
+/// Downstream APIs always identify guests via a short-lived BFF-signed asymmetric JWT
+/// with its own issuer and audience — never an unsigned header assertion.
+/// </summary>
+public sealed class SignedGuestJwtAuthStrategy(
     IOptions<BffOptions> options,
     GuestJwtSigningKeyProvider keyProvider,
-    OidcClientService oidcClient,
     TimeProvider timeProvider) : IGuestDownstreamAuthStrategy
 {
     private readonly BffOptions _options = options.Value;
 
-    public async Task ApplyAsync(BffSession guestSession, HttpRequestMessage upstreamRequest, CancellationToken ct)
+    public Task ApplyAsync(BffSession guestSession, HttpRequestMessage upstreamRequest, CancellationToken ct)
     {
         var guestId = guestSession.GuestId
             ?? throw new InvalidOperationException("Guest session missing GuestId.");
 
+        var jwt = MintGuestJwt(guestId, guestSession.PublicSessionId);
+        upstreamRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
         upstreamRequest.Headers.Remove("X-Bff-Session-Kind");
         upstreamRequest.Headers.TryAddWithoutValidation("X-Bff-Session-Kind", "guest");
-
-        switch (_options.Guest.DownstreamAuth)
-        {
-            case GuestDownstreamAuthMode.SignedGuestJwt:
-                var jwt = MintGuestJwt(guestId, guestSession.PublicSessionId);
-                upstreamRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
-                upstreamRequest.Headers.TryAddWithoutValidation("X-Bff-Guest-Id", guestId);
-                break;
-
-            case GuestDownstreamAuthMode.ClientCredentialsWithGuestHeader:
-                var appToken = await oidcClient.AcquireClientCredentialsTokenAsync(
-                    _options.Guest.ClientCredentialsScope,
-                    ct);
-                upstreamRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", appToken);
-                upstreamRequest.Headers.TryAddWithoutValidation("X-Bff-Guest-Id", guestId);
-                break;
-
-            case GuestDownstreamAuthMode.TrustedHeadersOnly:
-                upstreamRequest.Headers.Authorization = null;
-                upstreamRequest.Headers.TryAddWithoutValidation("X-Bff-Guest-Id", guestId);
-                break;
-
-            default:
-                throw new InvalidOperationException($"Unsupported guest downstream auth mode '{_options.Guest.DownstreamAuth}'.");
-        }
+        return Task.CompletedTask;
     }
 
     private string MintGuestJwt(string guestId, string publicSessionId)

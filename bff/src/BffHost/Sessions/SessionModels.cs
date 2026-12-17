@@ -6,10 +6,13 @@ public enum SessionKind
     Authenticated,
 }
 
+/// <summary>
+/// Persisted OAuth tokens. The id_token is intentionally NOT persisted after validation
+/// and is never emitted to the browser (including on logout).
+/// </summary>
 public sealed record TokenSet(
     string AccessToken,
     string? RefreshToken,
-    string? IdToken,
     DateTimeOffset AccessTokenExpiresAt);
 
 public sealed record UserProfile(
@@ -19,7 +22,7 @@ public sealed record UserProfile(
     IReadOnlyList<string> Roles);
 
 public sealed record BffSession(
-    string SessionId,
+    string SessionKeyHash,
     string PublicSessionId,
     SessionKind Kind,
     string? GuestId,
@@ -27,6 +30,7 @@ public sealed record BffSession(
     UserProfile? User,
     string? EncryptedTokens,
     IReadOnlyDictionary<string, string> GuestData,
+    bool HasWritten,
     DateTimeOffset CreatedAt,
     DateTimeOffset LastAccessedAt,
     DateTimeOffset SlidingExpiresAt,
@@ -35,10 +39,12 @@ public sealed record BffSession(
 
 public sealed record AuthTransaction(
     string TxId,
+    string TxKey,
     string CodeVerifier,
     string Nonce,
     string ReturnUrl,
-    string? PreviousGuestSessionId,
+    string? PreviousSessionKeyHash,
+    bool PreviousSessionWasGuest,
     string? PreviousGuestId,
     DateTimeOffset CreatedAt);
 
@@ -61,7 +67,8 @@ public sealed record CallbackCompleteRequest(
     string? Code,
     string? State,
     string? Error,
-    string? ErrorDescription);
+    string? ErrorDescription,
+    string? Iss = null);
 
 public sealed record CallbackCompleteResponse(
     string RedirectTo,

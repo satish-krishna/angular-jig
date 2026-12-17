@@ -111,16 +111,21 @@ public sealed class UiAccessEnforcementMiddleware(
             }
         }
 
-        // 3. Exact Origin check on mutating requests.
+        // 3. Exact Origin check: required on unsafe methods, and validated whenever present on GET/HEAD.
+        var origin = request.Headers.Origin.ToString();
+        var expectedOrigin = $"{request.Scheme}://{request.Host}";
         if (MutatingMethods.Contains(request.Method))
         {
-            var origin = request.Headers.Origin.ToString();
-            var expectedOrigin = $"{request.Scheme}://{request.Host}";
             if (string.IsNullOrEmpty(origin)
                 || !string.Equals(origin, expectedOrigin, StringComparison.OrdinalIgnoreCase))
             {
                 return "origin_mismatch";
             }
+        }
+        else if (!string.IsNullOrEmpty(origin)
+            && !string.Equals(origin, expectedOrigin, StringComparison.OrdinalIgnoreCase))
+        {
+            return "origin_mismatch";
         }
 
         return null;

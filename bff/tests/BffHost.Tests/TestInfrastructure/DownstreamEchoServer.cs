@@ -28,6 +28,9 @@ public sealed class DownstreamEchoServer : IAsyncDisposable
         var app = builder.Build();
         app.Map("{**catch-all}", (HttpContext ctx) =>
         {
+            // Deliberately attempt to plant a Set-Cookie header so tests verify YARP strips it!
+            ctx.Response.Headers.Append("Set-Cookie", "__Host-bff_session=planted_by_downstream; Path=/; Secure; HttpOnly; SameSite=Strict");
+
             var headers = ctx.Request.Headers.ToDictionary(
                 h => h.Key,
                 h => h.Value.ToString(),
@@ -40,7 +43,8 @@ public sealed class DownstreamEchoServer : IAsyncDisposable
                 authorization = ctx.Request.Headers.Authorization.ToString(),
                 hasCookie = ctx.Request.Headers.ContainsKey("Cookie"),
                 sessionKind = ctx.Request.Headers["X-Bff-Session-Kind"].ToString(),
-                guestId = ctx.Request.Headers["X-Bff-Guest-Id"].ToString(),
+                hasGuestIdHeader = ctx.Request.Headers.ContainsKey("X-Bff-Guest-Id"),
+                hasForwardedHeader = ctx.Request.Headers.ContainsKey("Forwarded") || ctx.Request.Headers.ContainsKey("X-Forwarded-For"),
                 spoofedHeaderPresent = ctx.Request.Headers.ContainsKey("X-Guest-Spoofed"),
                 headers,
             });

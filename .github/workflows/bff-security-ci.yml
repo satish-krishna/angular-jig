@@ -86,8 +86,18 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Browser gates (boot, interaction, responsive)
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build BffHost (Release) for CSP nonce browser gate
+        working-directory: bff
+        run: dotnet build src/BffHost/BffHost.csproj --configuration Release
+
+      - name: Browser gates (boot, interaction, responsive, strict CSP nonces)
         run: |
           npm run check:boot
           npm run check:interaction
           npm run check:responsive
+          npm run build
+          node bff/scripts/check-csp-nonces.mjs

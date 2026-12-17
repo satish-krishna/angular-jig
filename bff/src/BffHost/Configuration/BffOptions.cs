@@ -6,13 +6,6 @@ public enum GuestSessionMode
     Eager,
 }
 
-public enum GuestDownstreamAuthMode
-{
-    SignedGuestJwt,
-    ClientCredentialsWithGuestHeader,
-    TrustedHeadersOnly,
-}
-
 public enum FetchMetadataPolicy
 {
     FailClosed,
@@ -24,18 +17,21 @@ public sealed class BffOptions
     public const string SectionName = "Bff";
 
     public string CookieSessionName { get; set; } = "__Host-bff_session";
-    public string CookieTxName { get; set; } = "__Host-bff_tx";
+    public string CookieTxPrefix { get; set; } = "__Host-bff_tx_";
     public string CsrfHeaderName { get; set; } = "X-CSRF";
     public string CsrfHeaderValue { get; set; } = "1";
     public FetchMetadataPolicy FetchMetadata { get; set; } = FetchMetadataPolicy.FailClosed;
+    public bool EnableHsts { get; set; } = true;
     public TimeSpan AuthTransactionTtl { get; set; } = TimeSpan.FromMinutes(10);
-    public TimeSpan AuthenticatedSlidingExpiration { get; set; } = TimeSpan.FromMinutes(60);
+    public int MaxPendingAuthTransactions { get; set; } = 5_000;
+    public TimeSpan AuthenticatedSlidingExpiration { get; set; } = TimeSpan.FromMinutes(30);
     public TimeSpan AuthenticatedAbsoluteExpiration { get; set; } = TimeSpan.FromHours(12);
     public TimeSpan RefreshSkew { get; set; } = TimeSpan.FromSeconds(60);
     public bool EnableRpInitiatedLogout { get; set; } = true;
     public string PostLogoutRedirectPath { get; set; } = "/signed-out";
     public string? SpaDevServerUrl { get; set; }
     public string DownstreamApiBaseUrl { get; set; } = "https://localhost:5002";
+    public List<string> KnownProxies { get; set; } = [];
     public OidcOptions Oidc { get; set; } = new();
     public GuestSessionOptions Guest { get; set; } = new();
     public BffRateLimitOptions RateLimits { get; set; } = new();
@@ -48,7 +44,10 @@ public sealed class OidcOptions
     public string? ClientSecret { get; set; }
     public string CallbackPath { get; set; } = "/bff/callback";
     public List<string> Scopes { get; set; } = ["openid", "profile", "email", "offline_access"];
+    public List<string> AllowedJwtAlgorithms { get; set; } = ["RS256", "ES256", "PS256"];
     public bool RequireHttpsMetadata { get; set; } = true;
+    public bool IncludeLogoutHint { get; set; } = true;
+    public TimeSpan JwksRefreshMinInterval { get; set; } = TimeSpan.FromMinutes(1);
     public List<string> BackchannelLogoutAllowedIps { get; set; } = [];
 }
 
@@ -57,17 +56,19 @@ public sealed class GuestSessionOptions
     public bool Enabled { get; set; } = true;
     public GuestSessionMode Mode { get; set; } = GuestSessionMode.Lazy;
     public bool AutoCreateOnApiWrite { get; set; } = true;
+    public TimeSpan UntouchedIdleExpiration { get; set; } = TimeSpan.FromMinutes(30);
     public TimeSpan SlidingExpiration { get; set; } = TimeSpan.FromHours(24);
     public TimeSpan AbsoluteExpiration { get; set; } = TimeSpan.FromDays(7);
-    public GuestDownstreamAuthMode DownstreamAuth { get; set; } = GuestDownstreamAuthMode.SignedGuestJwt;
+    public int MaxLiveGuestSessions { get; set; } = 10_000;
     public string GuestJwtIssuer { get; set; } = "https://angular-jig.bff.internal";
     public string GuestJwtAudience { get; set; } = "angular-jig-downstream-api";
     public TimeSpan GuestJwtLifetime { get; set; } = TimeSpan.FromMinutes(5);
-    public string ClientCredentialsScope { get; set; } = "guest";
 }
 
 public sealed class BffRateLimitOptions
 {
     public int GuestPermitLimitPerMinute { get; set; } = 30;
     public int LoginPermitLimitPerMinute { get; set; } = 30;
+    public int BackchannelLogoutPermitLimitPerMinute { get; set; } = 60;
+    public long BackchannelLogoutMaxBodyBytes { get; set; } = 16_384;
 }

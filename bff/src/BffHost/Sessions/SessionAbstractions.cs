@@ -2,28 +2,34 @@ namespace BffHost.Sessions;
 
 public interface ISessionStore
 {
-    Task<BffSession?> GetAsync(string sessionId, CancellationToken ct);
+    Task<BffSession?> GetAsync(string sessionKeyHash, CancellationToken ct);
     Task SetAsync(BffSession session, CancellationToken ct);
-    Task DeleteAsync(string sessionId, CancellationToken ct);
-    Task IndexIdpSessionAsync(string subject, string? sid, string sessionId, CancellationToken ct);
+    Task<bool> TryCreateGuestWithinCapAsync(BffSession session, int maxLiveGuestSessions, CancellationToken ct);
+    Task DeleteAsync(string sessionKeyHash, CancellationToken ct);
+    Task IndexIdpSessionAsync(string subject, string? sid, string sessionKeyHash, CancellationToken ct);
     Task<IReadOnlyList<string>> FindByIdpSessionAsync(string subject, string? sid, CancellationToken ct);
 }
 
 public interface IAuthTransactionStore
 {
-    Task SaveAsync(string state, AuthTransaction transaction, TimeSpan ttl, CancellationToken ct);
+    Task<bool> TrySaveWithinCapAsync(string state, AuthTransaction transaction, TimeSpan ttl, int maxPendingTransactions, CancellationToken ct);
     Task<AuthTransaction?> ConsumeAsync(string state, CancellationToken ct);
 }
 
 public interface ISessionRefreshLock
 {
-    Task<IAsyncDisposable> AcquireAsync(string sessionId, CancellationToken ct);
+    Task<IAsyncDisposable> AcquireAsync(string sessionKeyHash, CancellationToken ct);
 }
 
 public interface ITokenProtector
 {
-    string Protect(TokenSet tokens);
-    TokenSet Unprotect(string protectedPayload);
+    string Protect(string sessionKeyHash, TokenSet tokens);
+    TokenSet Unprotect(string sessionKeyHash, string protectedPayload);
+}
+
+public interface IJtiReplayCache
+{
+    Task<bool> TryRecordAsync(string jti, DateTimeOffset expiresAt, CancellationToken ct);
 }
 
 public interface IGuestUpgradeHandler

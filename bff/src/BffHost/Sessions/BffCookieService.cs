@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using BffHost.Configuration;
 using Microsoft.Extensions.Options;
 
@@ -6,7 +7,8 @@ namespace BffHost.Sessions;
 
 /// <summary>
 /// Single choke point for all BFF cookies. Enforces __Host- prefix, HttpOnly,
-/// Secure, SameSite=Strict, Path=/, and no Domain attribute on every cookie.
+/// Secure, SameSite=Strict, Path=/, no Domain attribute, per-transaction cookie names,
+/// and exact-name raw Cookie header parsing with duplicate rejection.
 /// </summary>
 public sealed class BffCookieService(IOptions<BffOptions> options)
 {
@@ -19,22 +21,65 @@ public sealed class BffCookieService(IOptions<BffOptions> options)
         return Base64UrlEncode(bytes);
     }
 
+    public string GenerateTxKey()
+    {
+        Span<byte> bytes = stackalloc byte[8];
+        RandomNumberGenerator.Fill(bytes);
+        return Base64UrlEncode(bytes);
+    }
+
     public string GenerateGuestId()
     {
-        Span<byte> bytes = stackalloc byte[16];
+        Span<byte> bytes = stackalloc byte[16]; // 128 bits of randomness
         RandomNumberGenerator.Fill(bytes);
         return $"guest_{Base64UrlEncode(bytes)}";
     }
 
-    public string? ReadSessionId(HttpRequest request) =>
-        request.Cookies.TryGetValue(_options.CookieSessionName, out var value) && !string.IsNullOrWhiteSpace(value)
-            ? value
-            : null;
+    public static string GenerateNonce()
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        RandomNumberGenerator.Fill(bytes);
+        return Base64UrlEncode(bytes);
+    }
 
-    public string? ReadTxId(HttpRequest request) =>
-        request.Cookies.TryGetValue(_options.CookieTxName, out var value) && !string.IsNullOrWhiteSpace(value)
-            ? value
-            : null;
+    public static string HashSessionId(string sessionId)
+    {
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(sessionId), hash);
+        return Base64UrlEncode(hash);
+    }
+
+    public string BuildTxCookieName(string txKey)
+    {
+        var name = $"{_options.CookieTxPrefix}{txKey}";
+        EnsureHostPrefix(name);
+        return name;
+    }
+
+    public bool HasDuplicateBffCookies(HttpRequest request)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (name, _) in EnumerateRawCookies(request))
+        {
+            if (string.Equals(name, _options.CookieSessionName, StringComparison.Ordinal)
+                || name.StartsWith(_options.CookieTxPrefix, StringComparison.Ordinal))
+            {
+                counts[name] = counts.TryGetValue(name, out var c) ? c + 1 : 1;
+                if (counts[name] > 1)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public string? ReadSessionId(HttpRequest request) =>
+        ReadExactCookie(request, _options.CookieSessionName);
+
+    public string? ReadTxId(HttpRequest request, string txKey) =>
+        ReadExactCookie(request, BuildTxCookieName(txKey));
 
     public void SetSessionCookie(HttpResponse response, string sessionId, DateTimeOffset expiresAt)
     {
@@ -65,10 +110,10 @@ public sealed class BffCookieService(IOptions<BffOptions> options)
         });
     }
 
-    public void SetTxCookie(HttpResponse response, string txId, TimeSpan ttl)
+    public void SetTxCookie(HttpResponse response, string txKey, string txId, TimeSpan ttl)
     {
-        EnsureHostPrefix(_options.CookieTxName);
-        response.Cookies.Append(_options.CookieTxName, txId, new CookieOptions
+        var cookieName = BuildTxCookieName(txKey);
+        response.Cookies.Append(cookieName, txId, new CookieOptions
         {
             HttpOnly = true,
             Secure = true,
@@ -80,10 +125,10 @@ public sealed class BffCookieService(IOptions<BffOptions> options)
         });
     }
 
-    public void ClearTxCookie(HttpResponse response)
+    public void ClearTxCookie(HttpResponse response, string txKey)
     {
-        EnsureHostPrefix(_options.CookieTxName);
-        response.Cookies.Delete(_options.CookieTxName, new CookieOptions
+        var cookieName = BuildTxCookieName(txKey);
+        response.Cookies.Delete(cookieName, new CookieOptions
         {
             HttpOnly = true,
             Secure = true,
@@ -101,8 +146,8 @@ public sealed class BffCookieService(IOptions<BffOptions> options)
             return false;
         }
 
-        var leftBytes = System.Text.Encoding.UTF8.GetBytes(left);
-        var rightBytes = System.Text.Encoding.UTF8.GetBytes(right);
+        var leftBytes = Encoding.UTF8.GetBytes(left);
+        var rightBytes = Encoding.UTF8.GetBytes(right);
         return leftBytes.Length == rightBytes.Length
             && CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
     }
@@ -112,6 +157,60 @@ public sealed class BffCookieService(IOptions<BffOptions> options)
             .TrimEnd('=')
             .Replace('+', '-')
             .Replace('/', '_');
+
+    private static string? ReadExactCookie(HttpRequest request, string exactCookieName)
+    {
+        string? found = null;
+        foreach (var (name, value) in EnumerateRawCookies(request))
+        {
+            if (string.Equals(name, exactCookieName, StringComparison.Ordinal))
+            {
+                if (found is not null)
+                {
+                    return null; // Duplicate rejected defensively.
+                }
+
+                found = value;
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(found) ? null : found;
+    }
+
+    private static IEnumerable<(string Name, string Value)> EnumerateRawCookies(HttpRequest request)
+    {
+        if (!request.Headers.TryGetValue("Cookie", out var cookieHeaders))
+        {
+            yield break;
+        }
+
+        foreach (var header in cookieHeaders)
+        {
+            if (string.IsNullOrEmpty(header))
+            {
+                continue;
+            }
+
+            foreach (var segment in header.Split(';'))
+            {
+                var trimmed = segment.Trim();
+                if (trimmed.Length == 0)
+                {
+                    continue;
+                }
+
+                var eq = trimmed.IndexOf('=');
+                if (eq <= 0)
+                {
+                    continue;
+                }
+
+                var name = trimmed[..eq].Trim();
+                var value = trimmed[(eq + 1)..].Trim();
+                yield return (name, value);
+            }
+        }
+    }
 
     private static void EnsureHostPrefix(string cookieName)
     {

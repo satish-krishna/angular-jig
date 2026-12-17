@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Mechanical BFF security guardrail gate.
+// Mechanical BFF security guardrail gate (v2 hardened).
 // Fails CI if a change weakens strict cookies, disables CORS/JWT checks,
+// introduces unsafe-inline/unsafe-eval, leaks id_token_hint or unsigned guest headers,
 // adds an unannotated BFF endpoint, or stores tokens in Angular auth code.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -31,6 +32,7 @@ const failures = [];
 function checkPattern(file, content, regex, rule, reason) {
   const lines = content.split('\n');
   for (let i = 0; i < lines.length; i++) {
+    if (/^\s*\/\//.test(lines[i])) continue;
     if (regex.test(lines[i])) {
       failures.push({
         file: relative(ROOT, file),
@@ -54,7 +56,9 @@ for (const file of csFiles) {
   checkPattern(file, content, /Secure\s*=\s*false|CookieSecurePolicy\.None/, 'secure-cookies-only', 'All BFF cookies must be Secure (ADR-0002).');
   checkPattern(file, content, /\b(AllowAnyOrigin|UseCors|AddCors|WithOrigins)\b/, 'no-cors-on-bff', 'Cross-origin CORS must remain disabled on BFF endpoints (ADR-0003).');
   checkPattern(file, content, /ValidateIssuerSigningKey\s*=\s*false|ValidateLifetime\s*=\s*false|ValidateIssuer\s*=\s*false/, 'strict-jwt-validation', 'JWT signature, issuer, and lifetime validation must remain enabled.');
-  checkPattern(file, content, /script-src[^;]*unsafe-inline|unsafe-eval/i, 'strict-csp-scripts', 'CSP must never allow unsafe-inline in script-src or unsafe-eval.');
+  checkPattern(file, content, /(default-src|script-src|script-src-elem|script-src-attr|style-src-elem)[^;]*unsafe-inline|unsafe-eval/i, 'strict-nonced-csp', 'CSP must never allow unsafe-inline in script-src/style-src-elem/default-src or unsafe-eval anywhere (ADR-0001).');
+  checkPattern(file, content, /["']id_token_hint["']/, 'no-id-token-hint-on-logout', 'Logout must never send id_token_hint through the browser (ADR-0001).');
+  checkPattern(file, content, /["']X-Bff-Guest-Id["']/, 'signed-guest-jwt-only', 'Guests must be identified downstream strictly via BFF-signed JWT, never unsigned X-Bff-Guest-Id (ADR-0004).');
 
   if (!rel.endsWith('BffCookieService.cs')) {
     checkPattern(file, content, /Cookies\.(Append|Delete)\s*\(/, 'single-cookie-choke-point', 'All cookies must be issued/cleared exclusively through BffCookieService.');
@@ -65,7 +69,6 @@ for (const file of csFiles) {
     const mapMatches = [...content.matchAll(/app\.(MapGet|MapPost|MapPut|MapDelete|MapPatch|MapMethods|MapFallback)\s*\(/g)];
     for (const match of mapMatches) {
       const start = match.index;
-      // Inspect until the next semicolon-terminated statement block after the handler body.
       const rest = content.slice(start);
       const nextMapIdx = rest.slice(1).search(/\n\s*app\.(MapGet|MapPost|MapPut|MapDelete|MapPatch|MapMethods|MapFallback)\s*\(/);
       const statementSlice = nextMapIdx === -1 ? rest : rest.slice(0, nextMapIdx + 1);

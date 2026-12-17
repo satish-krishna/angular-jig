@@ -17,6 +17,7 @@ public static class BffApiPolicies
 
     internal const string UpstreamAccessTokenItemKey = "Bff.UpstreamAccessToken";
     internal const string UpstreamGuestSessionItemKey = "Bff.UpstreamGuestSession";
+    internal const string BffEmittedSetCookiesItemKey = "Bff.EmittedSetCookies";
 }
 
 public static class BffYarpConfiguration
@@ -42,16 +43,21 @@ public static class BffYarpConfiguration
                     return;
                 }
 
+                // Do not let YARP's default Append forwarders relay client-supplied Forwarded/X-Forwarded-* headers.
+                builderContext.UseDefaultForwarders = false;
+
+                // Inbound hygiene: strip cookies, auth, internal BFF/guest headers, and client-supplied Forwarded headers.
                 builderContext.AddRequestTransform(async transformContext =>
                 {
-                    // Strip untrusted client headers so downstream APIs never see BFF cookies or spoofed identity.
                     transformContext.ProxyRequest.Headers.Remove("Cookie");
                     transformContext.ProxyRequest.Headers.Authorization = null;
+                    transformContext.ProxyRequest.Headers.Remove("Forwarded");
 
                     var untrustedHeaders = transformContext.ProxyRequest.Headers
                         .Select(h => h.Key)
                         .Where(k => k.StartsWith("X-Bff-", StringComparison.OrdinalIgnoreCase)
-                            || k.StartsWith("X-Guest-", StringComparison.OrdinalIgnoreCase))
+                            || k.StartsWith("X-Guest-", StringComparison.OrdinalIgnoreCase)
+                            || k.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase))
                         .ToList();
 
                     foreach (var header in untrustedHeaders)
@@ -73,6 +79,27 @@ public static class BffYarpConfiguration
                         var guestStrategy = transformContext.HttpContext.RequestServices.GetRequiredService<IGuestDownstreamAuthStrategy>();
                         await guestStrategy.ApplyAsync(guestSession, transformContext.ProxyRequest, transformContext.CancellationToken);
                     }
+                });
+
+                // Outbound hygiene: strip any Set-Cookie added by the downstream API while preserving BFF-emitted cookies.
+                builderContext.AddResponseTransform(transformContext =>
+                {
+                    var responseHeaders = transformContext.HttpContext.Response.Headers;
+                    responseHeaders.Remove("Access-Control-Allow-Origin");
+                    responseHeaders.Remove("Access-Control-Allow-Credentials");
+
+                    if (transformContext.HttpContext.Items.TryGetValue(BffApiPolicies.BffEmittedSetCookiesItemKey, out var allowedObj)
+                        && allowedObj is Microsoft.Extensions.Primitives.StringValues allowedCookies
+                        && allowedCookies.Count > 0)
+                    {
+                        responseHeaders["Set-Cookie"] = allowedCookies;
+                    }
+                    else
+                    {
+                        responseHeaders.Remove("Set-Cookie");
+                    }
+
+                    return ValueTask.CompletedTask;
                 });
             });
 
@@ -195,6 +222,7 @@ public static class BffYarpConfiguration
                 var lifecycle = context.RequestServices.GetRequiredService<SessionLifecycleService>();
                 var options = context.RequestServices.GetRequiredService<IOptions<BffOptions>>().Value;
                 var session = await lifecycle.GetCurrentSessionAsync(context, extendSliding: true, context.RequestAborted);
+                var isMutating = MutatingMethods.Contains(context.Request.Method);
 
                 if (policy == BffApiPolicies.AuthenticatedOnly)
                 {
@@ -212,9 +240,19 @@ public static class BffYarpConfiguration
                     if (session is null
                         && options.Guest.Enabled
                         && options.Guest.AutoCreateOnApiWrite
-                        && MutatingMethods.Contains(context.Request.Method))
+                        && isMutating)
                     {
-                        session = await lifecycle.CreateGuestSessionAsync(context.Response, context.RequestAborted);
+                        session = await lifecycle.CreateGuestSessionAsync(
+                            context.Response,
+                            hasWritten: true,
+                            context.RequestAborted);
+                        if (session is null)
+                        {
+                            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                            context.Response.ContentType = "application/json";
+                            await context.Response.WriteAsJsonAsync(new { error = "guest_session_capacity_reached" });
+                            return;
+                        }
                     }
 
                     if (session is null)
@@ -245,7 +283,18 @@ public static class BffYarpConfiguration
                 }
                 else if (session?.Kind == SessionKind.Guest)
                 {
+                    if (isMutating && !session.HasWritten)
+                    {
+                        session = await lifecycle.MarkGuestWrittenAsync(session, context.RequestAborted);
+                    }
+
                     context.Items[BffApiPolicies.UpstreamGuestSessionItemKey] = session;
+                }
+
+                // Snapshot any Set-Cookie emitted by BffHost (e.g., lazy guest creation) before YARP copies downstream headers.
+                if (context.Response.Headers.TryGetValue("Set-Cookie", out var bffCookies) && bffCookies.Count > 0)
+                {
+                    context.Items[BffApiPolicies.BffEmittedSetCookiesItemKey] = bffCookies;
                 }
 
                 await next();
