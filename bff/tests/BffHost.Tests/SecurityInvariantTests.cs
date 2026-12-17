@@ -5,7 +5,11 @@ using System.Text.RegularExpressions;
 using StrictBff.AspNetCore.Configuration;
 using StrictBff.AspNetCore.Sessions;
 using BffHost.Tests.TestInfrastructure;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace BffHost.Tests;
@@ -606,6 +610,88 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         finally
         {
             Directory.Delete(tempWebRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "SecurityInvariant")]
+    public async Task SpaDevProxy_InjectsFreshPerRequestCspNonce_StripsCookies_AndPreservesStaticAssets()
+    {
+        var receivedCookie = false;
+        var devBuilder = Microsoft.AspNetCore.Builder.WebApplication.CreateSlimBuilder();
+        devBuilder.WebHost.ConfigureKestrel(k => k.Listen(System.Net.IPAddress.Loopback, 0));
+        await using var devApp = devBuilder.Build();
+
+        devApp.MapGet("/main.js", (Microsoft.AspNetCore.Http.HttpContext ctx) =>
+        {
+            if (ctx.Request.Headers.ContainsKey("Cookie"))
+            {
+                receivedCookie = true;
+            }
+
+            return Microsoft.AspNetCore.Http.Results.Content("console.log('ok');", "application/javascript; charset=utf-8");
+        });
+
+        devApp.Map("{**catch-all}", (Microsoft.AspNetCore.Http.HttpContext ctx) =>
+        {
+            if (ctx.Request.Headers.ContainsKey("Cookie"))
+            {
+                receivedCookie = true;
+            }
+
+            ctx.Response.Headers.Append("Set-Cookie", "__Host-bff_session=planted_by_dev_server; Path=/; Secure; HttpOnly; SameSite=Strict");
+            ctx.Response.Headers.ETag = "\"dev-etag\"";
+            return Microsoft.AspNetCore.Http.Results.Content(
+                "<!doctype html><html><head><style>body{}</style></head><body><app-root></app-root><script src=\"/main.js\" type=\"module\"></script></body></html>",
+                "text/html; charset=utf-8");
+        });
+
+        await devApp.StartAsync();
+        var devBaseUrl = devApp.Services
+            .GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>()
+            .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!
+            .Addresses.First();
+
+        try
+        {
+            using var factory = new BffTestAppFactory(_downstream.BaseUrl, spaDevServerUrl: devBaseUrl);
+            using var client = factory.CreateHttpsClient();
+
+            using var req1 = new HttpRequestMessage(HttpMethod.Get, "/dashboard");
+            req1.Headers.Add("Accept", "text/html");
+            req1.Headers.Add("Cookie", "__Host-bff_session=secret_session_value");
+            using var res1 = await client.SendAsync(req1);
+
+            using var req2 = new HttpRequestMessage(HttpMethod.Get, "/roster");
+            req2.Headers.Add("Accept", "text/html");
+            using var res2 = await client.SendAsync(req2);
+
+            Assert.Equal(HttpStatusCode.OK, res1.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, res2.StatusCode);
+            Assert.False(receivedCookie);
+            Assert.False(res1.Headers.Contains("Set-Cookie"));
+            Assert.False(res1.Headers.Contains("ETag"));
+            Assert.Contains("no-store", res1.Headers.CacheControl?.ToString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+            var csp1 = res1.Headers.GetValues("Content-Security-Policy").Single();
+            var csp2 = res2.Headers.GetValues("Content-Security-Policy").Single();
+            var nonce1 = Regex.Match(csp1, @"'nonce-([^']+)'").Groups[1].Value;
+            var nonce2 = Regex.Match(csp2, @"'nonce-([^']+)'").Groups[1].Value;
+            Assert.False(string.IsNullOrEmpty(nonce1));
+            Assert.NotEqual(nonce1, nonce2);
+
+            var html1 = await res1.Content.ReadAsStringAsync();
+            Assert.Contains($"<app-root ngCspNonce=\"{nonce1}\">", html1, StringComparison.Ordinal);
+            Assert.Contains($"<style nonce=\"{nonce1}\">", html1, StringComparison.Ordinal);
+            Assert.Contains($"<script nonce=\"{nonce1}\" src=\"/main.js\" type=\"module\">", html1, StringComparison.Ordinal);
+
+            using var jsRes = await client.GetAsync("/main.js");
+            Assert.Equal(HttpStatusCode.OK, jsRes.StatusCode);
+            Assert.Equal("console.log('ok');", await jsRes.Content.ReadAsStringAsync());
+        }
+        finally
+        {
+            await devApp.StopAsync();
         }
     }
 

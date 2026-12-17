@@ -41,6 +41,7 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
     public int MaxLiveGuestSessions { get; }
     public int MaxPendingAuthTransactions { get; }
     public string? WebRootOverride { get; }
+    public string? SpaDevServerUrl { get; }
 
     public BffTestAppFactory(
         string downstreamBaseUrl,
@@ -48,7 +49,8 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
         bool autoCreateOnApiWrite = true,
         int maxLiveGuestSessions = 10_000,
         int maxPendingAuthTransactions = 5_000,
-        string? webRootOverride = null)
+        string? webRootOverride = null,
+        string? spaDevServerUrl = null)
     {
         DownstreamBaseUrl = downstreamBaseUrl;
         GuestMode = guestMode;
@@ -56,6 +58,7 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
         MaxLiveGuestSessions = maxLiveGuestSessions;
         MaxPendingAuthTransactions = maxPendingAuthTransactions;
         WebRootOverride = webRootOverride;
+        SpaDevServerUrl = spaDevServerUrl;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -71,7 +74,7 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Bff:DownstreamApiBaseUrl"] = DownstreamBaseUrl,
-                ["Bff:SpaDevServerUrl"] = "",
+                ["Bff:SpaDevServerUrl"] = SpaDevServerUrl ?? "",
                 ["Bff:FetchMetadata"] = "FailClosed",
                 ["Bff:EnableHsts"] = "true",
                 ["Bff:MaxPendingAuthTransactions"] = MaxPendingAuthTransactions.ToString(),

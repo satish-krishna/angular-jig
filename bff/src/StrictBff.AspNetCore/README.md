@@ -8,7 +8,7 @@ Drop-in `.NET 10` ASP.NET Core + YARP Backend-for-Frontend (BFF) library for sin
 - **100% `SameSite=Strict` `__Host-` cookies** (`__Host-bff_session` and per-transaction `__Host-bff_tx_{txKey}`) with a same-origin OAuth PKCE callback trampoline and duplicate-cookie rejection.
 - **Dual Lazy & Eager Guest sessions** with bounded allocation (IPv4/IPv6 `/64` rate limits, live guest and pending transaction caps, 30-minute untouched-guest idle TTL, and BFF-signed Guest JWTs downstream).
 - **UI-only endpoint guard** (`Sec-Fetch-*`, `X-CSRF: 1` on reads and writes, `Origin` validation, pre-routing path normalization, bidirectional YARP header/cookie hygiene).
-- **Per-request CSP nonces** stamped onto SPA `index.html` (`ngCspNonce` + `<script>`/`<style>` nonces) with `Cache-Control: no-store` and HSTS.
+- **Per-request CSP nonces** stamped onto SPA `index.html` (`ngCspNonce` + `<script>`/`<style>` nonces) in both static production hosting and `SpaDevServerUrl` dev proxying, with `Cache-Control: no-store` and HSTS.
 
 ## Quick start
 

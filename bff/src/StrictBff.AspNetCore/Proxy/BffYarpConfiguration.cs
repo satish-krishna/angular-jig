@@ -1,9 +1,12 @@
 using System.Net.Http.Headers;
+using System.Text;
 using StrictBff.AspNetCore.Configuration;
+using StrictBff.AspNetCore.Security;
 using StrictBff.AspNetCore.Sessions;
 using Microsoft.Extensions.Options;
 using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Transforms;
+using Yarp.ReverseProxy.Transforms.Builder;
 
 namespace StrictBff.AspNetCore.Proxy;
 
@@ -38,6 +41,12 @@ public static class BffYarpConfiguration
             .AddReverseProxy()
             .AddTransforms(builderContext =>
             {
+                if (builderContext.Route.ClusterId == "spa-dev")
+                {
+                    ConfigureSpaDevTransforms(builderContext);
+                    return;
+                }
+
                 if (builderContext.Route.ClusterId != "downstream-api")
                 {
                     return;
@@ -104,6 +113,69 @@ public static class BffYarpConfiguration
             });
 
         return services;
+    }
+
+    private static void ConfigureSpaDevTransforms(TransformBuilderContext builderContext)
+    {
+        builderContext.AddRequestTransform(transformContext =>
+        {
+            // Never leak BFF session cookies or auth headers to the local SPA dev server.
+            transformContext.ProxyRequest.Headers.Remove("Cookie");
+            transformContext.ProxyRequest.Headers.Authorization = null;
+
+            // Request uncompressed HTML so the BFF can stamp per-request CSP nonces cleanly.
+            if (!transformContext.HttpContext.WebSockets.IsWebSocketRequest
+                && HttpMethods.IsGet(transformContext.HttpContext.Request.Method))
+            {
+                var accept = transformContext.HttpContext.Request.Headers.Accept.ToString();
+                if (string.IsNullOrEmpty(accept) || accept.Contains("text/html", StringComparison.OrdinalIgnoreCase))
+                {
+                    transformContext.ProxyRequest.Headers.Remove("Accept-Encoding");
+                    transformContext.ProxyRequest.Headers.Remove("If-None-Match");
+                    transformContext.ProxyRequest.Headers.Remove("If-Modified-Since");
+                }
+            }
+
+            return ValueTask.CompletedTask;
+        });
+
+        builderContext.AddResponseTransform(async transformContext =>
+        {
+            var response = transformContext.HttpContext.Response;
+            response.Headers.Remove("Set-Cookie");
+            response.Headers.Remove("Access-Control-Allow-Origin");
+            response.Headers.Remove("Access-Control-Allow-Credentials");
+
+            var proxyResponse = transformContext.ProxyResponse;
+            if (proxyResponse is null
+                || !proxyResponse.IsSuccessStatusCode
+                || HttpMethods.IsHead(transformContext.HttpContext.Request.Method))
+            {
+                return;
+            }
+
+            var mediaType = proxyResponse.Content.Headers.ContentType?.MediaType;
+            if (!string.Equals(mediaType, "text/html", StringComparison.OrdinalIgnoreCase)
+                || proxyResponse.Content.Headers.ContentEncoding.Count > 0)
+            {
+                return;
+            }
+
+            transformContext.SuppressResponseBody = true;
+
+            var rawHtml = await proxyResponse.Content.ReadAsStringAsync(transformContext.CancellationToken);
+            var nonce = SecurityHeadersMiddleware.GetNonce(transformContext.HttpContext);
+            var rootTag = transformContext.HttpContext.RequestServices
+                .GetRequiredService<IOptions<BffOptions>>().Value.SpaRootElementTag;
+            var noncedHtml = SpaIndexRenderer.InjectNonce(rawHtml, nonce, rootTag);
+            var bytes = Encoding.UTF8.GetBytes(noncedHtml);
+
+            response.Headers.Remove("ETag");
+            response.Headers.CacheControl = "no-store";
+            response.Headers.Pragma = "no-cache";
+            response.Headers.ContentLength = bytes.Length;
+            await response.Body.WriteAsync(bytes, transformContext.CancellationToken);
+        });
     }
 
     private sealed class BffProxyConfigProvider : IProxyConfigProvider
