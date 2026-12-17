@@ -70,11 +70,11 @@
       <div hlmSidebarFooter>
         <div class="app__user">
           <hlm-avatar>
-            <span hlmAvatarFallback>HC</span>
+            <span hlmAvatarFallback>{{ vm.userInitials() }}</span>
           </hlm-avatar>
           <div class="app__user-text">
-            <p hlmSmall variant="relaxed">Hero Command</p>
-            <p hlmSmall variant="xs" class="app__user-email">admin@heroops.local</p>
+            <p hlmSmall variant="relaxed">{{ vm.userDisplayName() }}</p>
+            <p hlmSmall variant="xs" class="app__user-email">{{ vm.userSubtext() }}</p>
           </div>
         </div>
       </div>
@@ -91,7 +91,7 @@
         <span hlmMuted>Hero Ops Console</span>
       </div>
 
-      <!-- Right: Search, notifications, theme, avatar -->
+      <!-- Right: Search, notifications, theme, auth, avatar -->
       <div class="app__topbar-end">
         <!-- Search icon -->
         <button hlmBtn size="icon" variant="ghost" [title]="'Search heroes'" hlmTooltip side="bottom" aria-label="Search heroes">
@@ -121,9 +121,38 @@
           }
         </button>
 
+        <!-- Sign in / Sign out -->
+        @if (vm.isAuthenticated()) {
+          <button
+            hlmBtn
+            size="icon"
+            variant="ghost"
+            (click)="vm.signOut()"
+            [title]="'Sign out'"
+            hlmTooltip
+            side="bottom"
+            aria-label="Sign out"
+          >
+            <ng-icon hlmIcon name="lucideLogOut" />
+          </button>
+        } @else {
+          <button
+            hlmBtn
+            size="icon"
+            variant="ghost"
+            (click)="vm.signIn()"
+            [title]="'Sign in'"
+            hlmTooltip
+            side="bottom"
+            aria-label="Sign in"
+          >
+            <ng-icon hlmIcon name="lucideLogIn" />
+          </button>
+        }
+
         <!-- Account avatar -->
         <hlm-avatar>
-          <span hlmAvatarFallback>HC</span>
+          <span hlmAvatarFallback>{{ vm.userInitials() }}</span>
         </hlm-avatar>
       </div>
     </header>
