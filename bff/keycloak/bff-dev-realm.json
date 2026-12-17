@@ -15,12 +15,13 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
       "redirectUris": [
-        "https://localhost:5001/bff/callback"
+        "https://localhost:5001/bff/callback",
+        "https://127.0.0.1:5001/bff/callback"
       ],
       "webOrigins": [],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "https://localhost:5001/signed-out",
+        "post.logout.redirect.uris": "https://localhost:5001/signed-out##https://127.0.0.1:5001/signed-out",
         "backchannel.logout.url": "https://host.docker.internal:5001/bff/backchannel-logout",
         "backchannel.logout.session.required": "true"
       }
@@ -41,7 +42,7 @@
           "temporary": false
         }
       ],
-      "realmRoles": ["commander"]
+      "realmRoles": ["commander", "offline_access"]
     },
     {
       "username": "operator",
@@ -57,13 +58,14 @@
           "temporary": false
         }
       ],
-      "realmRoles": ["operator"]
+      "realmRoles": ["operator", "offline_access"]
     }
   ],
   "roles": {
     "realm": [
       { "name": "commander" },
-      { "name": "operator" }
+      { "name": "operator" },
+      { "name": "offline_access" }
     ]
   }
 }

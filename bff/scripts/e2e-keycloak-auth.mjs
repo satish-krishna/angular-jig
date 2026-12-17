@@ -1,0 +1,352 @@
+#!/usr/bin/env node
+// Real Keycloak end-to-end authentication test for StrictBff.AspNetCore + @angular-jig/bff-auth.
+// Exercises a genuinely cross-site OIDC redirect (http://localhost:8080 -> https://127.0.0.1:5001)
+// with 100% SameSite=Strict __Host- cookies, PKCE S256, Guest -> User upgrade, downstream
+// user-claim forwarding via YARP, deep-link reload, zero-token browser isolation, and logout
+// without id_token_hint.
+
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const DIST = join(ROOT, 'dist', 'angular-jig', 'browser');
+const BFF_DLL = join(ROOT, 'bff', 'src', 'BffHost', 'bin', 'Release', 'net10.0', 'BffHost.dll');
+const API_DLL = join(ROOT, 'bff', 'src', 'SampleDownstreamApi', 'bin', 'Release', 'net10.0', 'SampleDownstreamApi.dll');
+
+const KEYCLOAK_AUTHORITY = process.env.KEYCLOAK_AUTHORITY ?? 'http://localhost:8080/realms/bff-dev';
+const BFF_ORIGIN = process.env.BFF_ORIGIN ?? 'https://127.0.0.1:5001';
+const API_ORIGIN = process.env.API_ORIGIN ?? 'http://127.0.0.1:5002';
+const KEYCLOAK_USER = process.env.KEYCLOAK_USER ?? 'commander';
+const KEYCLOAK_PASSWORD = process.env.KEYCLOAK_PASSWORD ?? 'hero123';
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(`E2E Assertion Failed: ${message}`);
+  }
+}
+
+for (const [label, path] of [
+  ['built SPA', join(DIST, 'index.html')],
+  ['BffHost.dll', BFF_DLL],
+  ['SampleDownstreamApi.dll', API_DLL],
+]) {
+  if (!existsSync(path)) {
+    console.error(`Missing ${label} at ${path}. Build the Angular app and BFF Release artifacts first.`);
+    process.exit(1);
+  }
+}
+
+async function waitForHttp(url, label, attempts = 90, delayMs = 1000) {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return;
+    } catch {
+      // Service still starting.
+    }
+    await new Promise((r) => setTimeout(r, delayMs));
+  }
+  throw new Error(`Timed out waiting for ${label} at ${url}`);
+}
+
+async function waitForHttps(url, label, attempts = 40, delayMs = 250) {
+  // Node fetch rejects self-signed dev certs unless TLS check is bypassed for local probe.
+  const prevTls = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+  try {
+    await waitForHttp(url, label, attempts, delayMs);
+  } finally {
+    if (prevTls === undefined) {
+      delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    } else {
+      process.env.NODE_TLS_REJECT_UNAUTHORIZED = prevTls;
+    }
+  }
+}
+
+function collectLogs(proc, prefix) {
+  const lines = [];
+  const onData = (chunk) => {
+    const text = chunk.toString('utf8').trim();
+    if (text) lines.push(`[${prefix}] ${text}`);
+  };
+  proc.stdout?.on('data', onData);
+  proc.stderr?.on('data', onData);
+  return lines;
+}
+
+await waitForHttp(`${KEYCLOAK_AUTHORITY}/.well-known/openid-configuration`, 'Keycloak OIDC discovery');
+console.log(`Keycloak discovery ready at ${KEYCLOAK_AUTHORITY}`);
+
+const apiProc = spawn('dotnet', [API_DLL, '--urls', API_ORIGIN], {
+  cwd: join(ROOT, 'bff', 'src', 'SampleDownstreamApi'),
+  env: {
+    ...process.env,
+    ASPNETCORE_ENVIRONMENT: 'Production',
+    Auth__IdpAuthority: KEYCLOAK_AUTHORITY,
+    Auth__RequireHttpsMetadata: 'false',
+  },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+const apiLogs = collectLogs(apiProc, 'api');
+
+const bffProc = spawn('dotnet', [BFF_DLL, '--urls', BFF_ORIGIN, '--webroot', DIST], {
+  cwd: join(ROOT, 'bff', 'src', 'BffHost'),
+  env: {
+    ...process.env,
+    ASPNETCORE_ENVIRONMENT: 'Production',
+    Bff__SpaDevServerUrl: '',
+    Bff__DownstreamApiBaseUrl: API_ORIGIN,
+    Bff__Oidc__Authority: KEYCLOAK_AUTHORITY,
+    Bff__Oidc__RequireHttpsMetadata: 'false',
+    Bff__Guest__Mode: 'Lazy',
+  },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+const bffLogs = collectLogs(bffProc, 'bff');
+
+async function assertNoBrowserTokens(page, stage) {
+  const inspection = await page.evaluate(() => {
+    const dumpStorage = (storage) => {
+      const entries = [];
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (key !== null) entries.push(`${key}=${storage.getItem(key) ?? ''}`);
+      }
+      return entries.join('\n');
+    };
+    return {
+      cookie: document.cookie,
+      local: dumpStorage(window.localStorage),
+      session: dumpStorage(window.sessionStorage),
+      href: window.location.href,
+    };
+  });
+
+  assert(inspection.cookie === '', `[${stage}] document.cookie must stay empty (HttpOnly), got: ${inspection.cookie}`);
+  for (const [name, blob] of [
+    ['localStorage', inspection.local],
+    ['sessionStorage', inspection.session],
+    ['location.href', inspection.href],
+  ]) {
+    assert(
+      !/(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|access_token|refresh_token|id_token)/i.test(blob),
+      `[${stage}] Found token-like secret in ${name}: ${blob}`,
+    );
+  }
+}
+
+try {
+  await waitForHttp(`${API_ORIGIN}/api/public/ping`, 'SampleDownstreamApi', 40, 250);
+  await waitForHttps(`${BFF_ORIGIN}/sign-in`, 'BffHost', 40, 250);
+  console.log(`SampleDownstreamApi (${API_ORIGIN}) and BffHost (${BFF_ORIGIN}) are ready.`);
+
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const page = await context.newPage();
+
+  const cspViolations = [];
+  let capturedAuthorizeUrl = null;
+  let capturedLogoutPayload = null;
+
+  await page.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) => {
+      window.__cspViolations.push({
+        directive: e.violatedDirective,
+        blockedUri: e.blockedURI,
+        sourceFile: e.sourceFile,
+      });
+    });
+  });
+
+  page.on('request', (req) => {
+    const url = req.url();
+    if (url.includes('/protocol/openid-connect/auth?')) {
+      capturedAuthorizeUrl = url;
+    }
+  });
+
+  page.on('response', async (res) => {
+    if (res.url() === `${BFF_ORIGIN}/bff/logout` && res.request().method() === 'POST') {
+      try {
+        capturedLogoutPayload = await res.json();
+      } catch {
+        // Ignore parse error; assertion below will fail clearly.
+      }
+    }
+  });
+
+  // Phase 1: Anonymous landing (Lazy guest mode issues zero cookies on read)
+  const initialRes = await page.goto(`${BFF_ORIGIN}/dashboard`, { waitUntil: 'networkidle' });
+  assert(initialRes && initialRes.ok(), 'Initial /dashboard load failed');
+  const initialCsp = initialRes.headers()['content-security-policy'] ?? '';
+  assert(initialCsp.includes("'nonce-"), `Missing CSP nonce header: ${initialCsp}`);
+
+  let cookies = await context.cookies(BFF_ORIGIN);
+  assert(cookies.length === 0, `Lazy guest mode must issue zero cookies on read, found ${cookies.length}`);
+
+  const anonPing = await page.evaluate(async () => {
+    const res = await fetch('/api/public/ping', { headers: { 'X-CSRF': '1' } });
+    return { status: res.status, body: await res.json() };
+  });
+  assert(anonPing.status === 200 && anonPing.body.status === 'ok', `Public ping failed: ${JSON.stringify(anonPing)}`);
+
+  const anonAdmin = await page.evaluate(async () => {
+    const res = await fetch('/api/admin/secrets', { headers: { 'X-CSRF': '1' } });
+    return res.status;
+  });
+  assert(anonAdmin === 401, `Anonymous call to /api/admin/secrets expected 401, got ${anonAdmin}`);
+
+  // Phase 2: Protected route redirects to /sign-in?returnUrl=%2Frecruit (guest option hidden),
+  // then Lazy Guest session creation via /sign-in?allowGuest=1&returnUrl=%2Fdashboard
+  await page.goto(`${BFF_ORIGIN}/recruit`, { waitUntil: 'networkidle' });
+  await page.waitForURL((u) => u.pathname === '/sign-in' && u.searchParams.get('returnUrl') === '/recruit');
+  assert(
+    (await page.getByRole('button', { name: 'Continue as Guest' }).count()) === 0,
+    'Auth-only redirect must not show Continue as Guest button',
+  );
+
+  await page.goto(`${BFF_ORIGIN}/sign-in?allowGuest=1&returnUrl=%2Fdashboard`, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Continue as Guest' }).click();
+  await page.waitForURL((u) => u.pathname === '/dashboard');
+
+  cookies = await context.cookies(BFF_ORIGIN);
+  const guestCookie = cookies.find((c) => c.name === '__Host-bff_session');
+  assert(guestCookie, 'Expected __Host-bff_session cookie after clicking Continue as Guest');
+  assert(guestCookie.httpOnly === true, 'Guest cookie must be HttpOnly');
+  assert(guestCookie.secure === true, 'Guest cookie must be Secure');
+  assert(guestCookie.sameSite === 'Strict', `Guest cookie must be SameSite=Strict, got ${guestCookie.sameSite}`);
+  await assertNoBrowserTokens(page, 'guest-session');
+
+  const guestAdminStatus = await page.evaluate(async () => {
+    const res = await fetch('/api/admin/secrets', { headers: { 'X-CSRF': '1' } });
+    return res.status;
+  });
+  assert(guestAdminStatus === 401, `Guest call to /api/admin/secrets expected 401, got ${guestAdminStatus}`);
+
+  // Phase 3: Cross-site OIDC PKCE login & Guest -> Authenticated upgrade
+  await page.goto(`${BFF_ORIGIN}/recruit`, { waitUntil: 'networkidle' });
+  await page.waitForURL((u) => u.pathname === '/sign-in' && u.searchParams.get('returnUrl') === '/recruit');
+
+  await page.getByRole('button', { name: 'Sign in with OIDC (PKCE)' }).click();
+  await page.waitForSelector('#username', { timeout: 15_000 });
+
+  assert(capturedAuthorizeUrl !== null, 'Did not observe OIDC authorization redirect to Keycloak');
+  const authUrl = new URL(capturedAuthorizeUrl);
+  assert(authUrl.searchParams.get('code_challenge_method') === 'S256', 'PKCE must use S256');
+  assert((authUrl.searchParams.get('code_challenge') ?? '').length >= 43, 'PKCE code_challenge missing or too short');
+  assert((authUrl.searchParams.get('state') ?? '').length >= 20, 'OIDC state missing');
+  assert((authUrl.searchParams.get('nonce') ?? '').length >= 20, 'OIDC nonce missing');
+
+  await page.fill('#username', KEYCLOAK_USER);
+  await page.fill('#password', KEYCLOAK_PASSWORD);
+  await page.click('#kc-login');
+
+  // Keycloak redirects cross-site (http://localhost:8080 -> https://127.0.0.1:5001/bff/callback).
+  // The SameSite=Strict trampoline completes POST /bff/callback/complete and returns to /recruit.
+  await page.waitForURL((u) => u.origin === BFF_ORIGIN && u.pathname === '/recruit', { timeout: 20_000 });
+  await page.waitForLoadState('networkidle');
+
+  cookies = await context.cookies(BFF_ORIGIN);
+  const authCookie = cookies.find((c) => c.name === '__Host-bff_session');
+  assert(authCookie, 'Expected __Host-bff_session cookie after OIDC login');
+  assert(authCookie.value !== guestCookie.value, 'Session ID MUST rotate on Guest -> Authenticated upgrade');
+  assert(authCookie.httpOnly === true, 'Auth cookie must be HttpOnly');
+  assert(authCookie.secure === true, 'Auth cookie must be Secure');
+  assert(authCookie.sameSite === 'Strict', `Auth cookie must be SameSite=Strict, got ${authCookie.sameSite}`);
+  assert(!cookies.some((c) => c.name.startsWith('__Host-bff_tx_')), 'Per-transaction cookie must be cleared after callback');
+
+  await page.getByText('Hero Commander').waitFor({ timeout: 10_000 });
+  await page.getByText('commander@heroops.local').waitFor({ timeout: 10_000 });
+  await assertNoBrowserTokens(page, 'authenticated-session');
+
+  // Phase 4: Downstream user-claim forwarding via YARP & cookie stripping
+  const assetsRes = await page.evaluate(async () => {
+    const res = await fetch('/api/ops/assets', { headers: { 'X-CSRF': '1' } });
+    return { status: res.status, body: await res.json() };
+  });
+  assert(assetsRes.status === 200, `/api/ops/assets expected 200, got ${assetsRes.status}`);
+  assert(assetsRes.body.actorType === 'authenticated', `Expected authenticated actorType, got ${JSON.stringify(assetsRes.body)}`);
+  assert(typeof assetsRes.body.ownerSub === 'string' && assetsRes.body.ownerSub.length > 0, 'Missing verified Keycloak sub claim');
+  assert(
+    Array.isArray(assetsRes.body.assets) &&
+      assetsRes.body.assets.length === 2 &&
+      assetsRes.body.assets.every((a) => a.owner === assetsRes.body.ownerSub && a.scope === 'private'),
+    `Expected private assets scoped to ownerSub, got ${JSON.stringify(assetsRes.body)}`,
+  );
+
+  const profileRes = await page.evaluate(async () => {
+    const res = await fetch('/api/ops/profile', { headers: { 'X-CSRF': '1' } });
+    return { status: res.status, body: await res.json() };
+  });
+  assert(profileRes.status === 200, `/api/ops/profile expected 200, got ${profileRes.status}`);
+  assert(profileRes.body.receivedCookieHeader === false, 'YARP must strip browser Cookie header before forwarding downstream');
+  assert(profileRes.body.subject === assetsRes.body.ownerSub, 'Profile sub must match assets ownerSub');
+
+  const adminRes = await page.evaluate(async () => {
+    const res = await fetch('/api/admin/secrets', { headers: { 'X-CSRF': '1' } });
+    return { status: res.status, body: await res.json() };
+  });
+  assert(adminRes.status === 200 && adminRes.body.clearance === 'omega', `Authenticated /api/admin/secrets failed: ${JSON.stringify(adminRes)}`);
+
+  // Deep-link reload persists strict session
+  await page.goto(`${BFF_ORIGIN}/settings`, { waitUntil: 'networkidle' });
+  await page.getByText('Hero Commander').waitFor({ timeout: 10_000 });
+
+  const preLogoutViolations = await page.evaluate(() => window.__cspViolations ?? []);
+  cspViolations.push(...preLogoutViolations);
+
+  // Phase 5: Logout (zero id_token_hint, session & cookie cleared)
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.waitForTimeout(1000);
+
+  // Keycloak 26 shows a logout confirmation button when id_token_hint is intentionally omitted.
+  const kcLogoutButton = page.locator('#kc-logout');
+  if (await kcLogoutButton.isVisible().catch(() => false)) {
+    await kcLogoutButton.click();
+  }
+
+  await page.waitForURL((u) => u.origin === BFF_ORIGIN, { timeout: 15_000 });
+  await page.waitForLoadState('networkidle');
+
+  assert(capturedLogoutPayload !== null, 'Did not observe POST /bff/logout response');
+  assert(typeof capturedLogoutPayload.endSessionUrl === 'string' && capturedLogoutPayload.endSessionUrl.length > 0, 'Expected endSessionUrl on logout');
+  assert(!capturedLogoutPayload.endSessionUrl.includes('id_token_hint'), `Logout URL leaked id_token_hint: ${capturedLogoutPayload.endSessionUrl}`);
+  assert(capturedLogoutPayload.endSessionUrl.includes('client_id=angular-jig-bff'), `Logout URL missing client_id: ${capturedLogoutPayload.endSessionUrl}`);
+
+  cookies = await context.cookies(BFF_ORIGIN);
+  assert(!cookies.some((c) => c.name === '__Host-bff_session'), '__Host-bff_session cookie must be cleared after logout');
+
+  const postLogoutSession = await page.evaluate(async () => {
+    const res = await fetch('/bff/session', { headers: { 'X-CSRF': '1' } });
+    return { status: res.status, body: await res.json() };
+  });
+  assert(postLogoutSession.status === 200 && postLogoutSession.body.kind === 'anonymous', `Expected anonymous session after logout, got ${JSON.stringify(postLogoutSession)}`);
+
+  const postLogoutAdmin = await page.evaluate(async () => {
+    const res = await fetch('/api/admin/secrets', { headers: { 'X-CSRF': '1' } });
+    return res.status;
+  });
+  assert(postLogoutAdmin === 401, `Post-logout /api/admin/secrets expected 401, got ${postLogoutAdmin}`);
+
+  const postLogoutViolations = await page.evaluate(() => window.__cspViolations ?? []);
+  cspViolations.push(...postLogoutViolations);
+  assert(cspViolations.length === 0, `CSP violations detected during Keycloak E2E flow: ${JSON.stringify(cspViolations)}`);
+
+  await browser.close();
+  console.log(
+    `Keycloak E2E auth test PASSED: anonymous -> lazy guest -> cross-site SameSite=Strict PKCE login (${assetsRes.body.ownerSub}) -> rotated session -> downstream private assets -> zero-token isolation -> zero-id_token_hint logout.`,
+  );
+} catch (err) {
+  console.error('Keycloak E2E auth test FAILED:', err);
+  if (bffLogs.length > 0) console.error('\n--- BffHost logs ---\n' + bffLogs.slice(-40).join('\n'));
+  if (apiLogs.length > 0) console.error('\n--- SampleDownstreamApi logs ---\n' + apiLogs.slice(-40).join('\n'));
+  process.exitCode = 1;
+} finally {
+  bffProc.kill('SIGTERM');
+  apiProc.kill('SIGTERM');
+}
