@@ -1,0 +1,93 @@
+name: BFF Security & Angular Constitution CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  conventional-commits:
+    name: Conventional Commits
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Check PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?(!)?: .+'
+          if ! [[ "$PR_TITLE" =~ $pattern ]]; then
+            echo "PR title must follow Conventional Commits: $PR_TITLE"
+            exit 1
+          fi
+
+  bff-security-guardrails:
+    name: BFF Security Guardrails & Invariant Tests (.NET 10)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run static BFF security guardrails
+        run: node bff/scripts/check-bff-security.mjs
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore & build BFF solution (warnings as errors)
+        working-directory: bff
+        run: dotnet build BffHost.sln --configuration Release
+
+      - name: Run SecurityInvariant test gate
+        working-directory: bff
+        run: dotnet test BffHost.sln --configuration Release --no-build --filter "Category=SecurityInvariant" --verbosity normal
+
+      - name: Run full BFF test suite
+        working-directory: bff
+        run: dotnet test BffHost.sln --configuration Release --no-build --verbosity normal
+
+  angular-constitution-gates:
+    name: Angular Constitution, Unit Tests & Browser Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint & style gates (28 house rules)
+        run: npm run lint
+
+      - name: Wiring gate (no orphaned ViewModel/component members)
+        run: npm run check:wiring
+
+      - name: Contrast gate (WCAG AA tokens)
+        run: npm run check:contrast
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser gates (boot, interaction, responsive)
+        run: |
+          npm run check:boot
+          npm run check:interaction
+          npm run check:responsive
