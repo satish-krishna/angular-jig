@@ -130,10 +130,7 @@ public sealed class OidcClientService
             ["code_verifier"] = codeVerifier,
         };
 
-        if (!string.IsNullOrEmpty(_options.Oidc.ClientSecret))
-        {
-            form["client_secret"] = _options.Oidc.ClientSecret;
-        }
+        AddClientAuthentication(form);
 
         using var client = _httpClientFactory.CreateClient(BackchannelHttpClientName);
         using var response = await client.PostAsync(config.TokenEndpoint, new FormUrlEncodedContent(form), ct);
@@ -169,6 +166,16 @@ public sealed class OidcClientService
         return new CodeExchangeResult(tokens, payload.IdToken);
     }
 
+    /// <summary>
+    /// Adds client authentication to a token, revocation or other back-channel request. Startup
+    /// validation guarantees a client credential exists; this is the single place a different
+    /// method such as private_key_jwt would plug in.
+    /// </summary>
+    private void AddClientAuthentication(IDictionary<string, string> form)
+    {
+        form["client_secret"] = _options.Oidc.ClientSecret!;
+    }
+
     public async Task<TokenSet?> RefreshTokenAsync(string refreshToken, CancellationToken ct)
     {
         var config = await _configurationManager.GetConfigurationAsync(ct);
@@ -179,10 +186,7 @@ public sealed class OidcClientService
             ["refresh_token"] = refreshToken,
         };
 
-        if (!string.IsNullOrEmpty(_options.Oidc.ClientSecret))
-        {
-            form["client_secret"] = _options.Oidc.ClientSecret;
-        }
+        AddClientAuthentication(form);
 
         using var client = _httpClientFactory.CreateClient(BackchannelHttpClientName);
         using var response = await client.PostAsync(config.TokenEndpoint, new FormUrlEncodedContent(form), ct);
@@ -332,10 +336,7 @@ public sealed class OidcClientService
                 ["client_id"] = _options.Oidc.ClientId,
             };
 
-            if (!string.IsNullOrEmpty(_options.Oidc.ClientSecret))
-            {
-                form["client_secret"] = _options.Oidc.ClientSecret;
-            }
+            AddClientAuthentication(form);
 
             using var client = _httpClientFactory.CreateClient(BackchannelHttpClientName);
             using var response = await client.PostAsync(revocationEndpoint, new FormUrlEncodedContent(form), ct);

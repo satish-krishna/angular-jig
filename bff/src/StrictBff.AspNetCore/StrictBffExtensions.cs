@@ -116,13 +116,41 @@ public static class StrictBffExtensions
             }
         }
 
-        if (!environment.IsDevelopment()
-            && options.Oidc.RequireHttpsMetadata
-            && string.Equals(options.Oidc.ClientSecret, "bff-dev-secret-change-in-prod", StringComparison.Ordinal))
+        ValidateClientAuthentication(options.Oidc, environment);
+    }
+
+    /// <summary>
+    /// The BFF is always a confidential client (RFC 10017 section 6.1.3.1). Client authentication is
+    /// validated here in one place so another method (for example private_key_jwt) can be added
+    /// alongside client_secret without touching the callers.
+    /// </summary>
+    private static void ValidateClientAuthentication(OidcOptions oidc, IWebHostEnvironment environment)
+    {
+        if (string.IsNullOrWhiteSpace(oidc.ClientSecret))
         {
-            throw new InvalidOperationException("Bff:Oidc:ClientSecret must not use the development placeholder secret in non-Development environments.");
+            throw new InvalidOperationException(
+                "Bff:Oidc:ClientSecret is required: the BFF must authenticate to the identity provider as a confidential client in every environment.");
+        }
+
+        if (environment.IsDevelopment())
+        {
+            return;
+        }
+
+        if (string.Equals(oidc.ClientSecret, DevPlaceholderClientSecret, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "Bff:Oidc:ClientSecret must not use the development placeholder secret in non-Development environments.");
+        }
+
+        if (!oidc.RequireHttpsMetadata)
+        {
+            throw new InvalidOperationException(
+                "Bff:Oidc:RequireHttpsMetadata must be true in non-Development environments.");
         }
     }
+
+    private const string DevPlaceholderClientSecret = "bff-dev-secret-change-in-prod";
 
     public static WebApplication MapStrictBff(this WebApplication app)
     {

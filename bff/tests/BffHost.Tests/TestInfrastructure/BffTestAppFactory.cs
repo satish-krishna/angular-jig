@@ -43,6 +43,7 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
     public string? WebRootOverride { get; }
     public string? SpaDevServerUrl { get; }
     public IReadOnlyDictionary<string, string?>? ExtraConfig { get; }
+    public string EnvironmentName { get; }
 
     public BffTestAppFactory(
         string downstreamBaseUrl,
@@ -52,7 +53,8 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
         int maxPendingAuthTransactions = 5_000,
         string? webRootOverride = null,
         string? spaDevServerUrl = null,
-        IReadOnlyDictionary<string, string?>? extraConfig = null)
+        IReadOnlyDictionary<string, string?>? extraConfig = null,
+        string environmentName = "Production")
     {
         DownstreamBaseUrl = downstreamBaseUrl;
         GuestMode = guestMode;
@@ -62,11 +64,12 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
         WebRootOverride = webRootOverride;
         SpaDevServerUrl = spaDevServerUrl;
         ExtraConfig = extraConfig;
+        EnvironmentName = environmentName;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Production");
+        builder.UseEnvironment(EnvironmentName);
         if (!string.IsNullOrEmpty(WebRootOverride))
         {
             builder.UseWebRoot(WebRootOverride);

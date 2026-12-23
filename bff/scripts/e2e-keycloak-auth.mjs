@@ -97,7 +97,7 @@ const bffProc = spawn('dotnet', [BFF_DLL, '--urls', BFF_ORIGIN, '--webroot', DIS
   cwd: join(ROOT, 'bff', 'src', 'BffHost'),
   env: {
     ...process.env,
-    ASPNETCORE_ENVIRONMENT: 'Production',
+    ASPNETCORE_ENVIRONMENT: 'Development', // Keycloak is plain HTTP here; RequireHttpsMetadata=false is Development-only.
     Bff__SpaDevServerUrl: '',
     Bff__DownstreamApiBaseUrl: API_ORIGIN,
     Bff__Oidc__Authority: KEYCLOAK_AUTHORITY,

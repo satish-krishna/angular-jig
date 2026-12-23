@@ -40,6 +40,9 @@ const bff = spawn(
     env: {
       ...process.env,
       ASPNETCORE_ENVIRONMENT: 'Production',
+      // The BFF refuses to start without a confidential-client credential. This check never
+      // reaches the identity provider, so any non-placeholder value satisfies startup validation.
+      Bff__Oidc__ClientSecret: 'csp-nonce-check-secret',
       Bff__SpaDevServerUrl: '',
       Bff__Guest__Mode: 'Eager',
     },
