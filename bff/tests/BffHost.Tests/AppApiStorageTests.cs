@@ -6,6 +6,7 @@ using System.Text.Json;
 using AppApi::AppApi.Entities;
 using BffHost.Tests.TestInfrastructure;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static BffHost.Tests.TestInfrastructure.BffRequests;
 using static BffHost.Tests.TestInfrastructure.DevIdpFlows;
@@ -114,6 +115,23 @@ public sealed class AppApiStorageTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(["Sprocket", "Cog"], body.EnumerateArray().Select(w => w.GetProperty("name").GetString()));
+    }
+
+    [Fact]
+    public async Task DeleteHandlers_RegisteredByAModule_AreReachableFromTheContainer()
+    {
+        var module = new FakeWidgetModule();
+        using var api = new AppApiTestFactory(
+            _idp,
+            new Dictionary<string, string?> { ["ConnectionStrings:App"] = $"Data Source={DbPath}" },
+            [module],
+            "Production");
+        using var client = api.CreateClient();
+
+        var registry = api.Services.GetRequiredService<DeleteHandlerRegistry>();
+        await registry.RunAsync(null!, "widget-owner", "o1", CancellationToken.None);
+
+        Assert.Equal(["o1"], module.DeletedOwners);
     }
 
     [Fact]

@@ -16,6 +16,8 @@ public static class DatabaseStartup
         services.AddDbContext<AppDbContext>((sp, options) => options
             .UseSqlite(ResolveConnectionString(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IHostEnvironment>().ContentRootPath)));
 
+        services.AddSingleton<DeleteHandlerRegistry>();
+
         // First in line, ahead of the web server, so no request can reach a database that is not ready. A
         // statement after Build() would race the host under WebApplicationFactory.
         services.Insert(0, ServiceDescriptor.Singleton<IHostedService, Initializer>());
@@ -62,9 +64,43 @@ public static class DatabaseStartup
         {
             foreach (var module in scope.ServiceProvider.GetServices<IEntityModule>())
             {
-                await module.SeedAsync(db, ct);
+                if (!await HasRowsAsync(db, module, ct))
+                {
+                    await module.SeedAsync(db, ct);
+                }
             }
         }
+    }
+
+    /// <summary>
+    /// True when any entity the module itself adds already has rows. The module is replayed against a bare
+    /// ModelBuilder to learn which entities are its own, so the host, not each module, owns "seed only into an empty table".
+    /// </summary>
+    private static async Task<bool> HasRowsAsync(AppDbContext db, IEntityModule module, CancellationToken ct)
+    {
+        var own = new ModelBuilder();
+        module.ConfigureModel(own);
+        foreach (var type in own.Model.GetEntityTypes())
+        {
+            var table = type.ClrType is { } clr ? db.Model.FindEntityType(clr)?.GetTableName() : null;
+            if (table is null)
+            {
+                continue;
+            }
+
+            // The table name comes from the EF model, never from a request, and is quoted.
+#pragma warning disable EF1002
+            var exists = await db.Database
+                .SqlQueryRaw<int>($"SELECT EXISTS(SELECT 1 FROM \"{table.Replace("\"", "\"\"")}\") AS \"Value\"")
+                .SingleAsync(ct);
+#pragma warning restore EF1002
+            if (exists == 1)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private sealed class Initializer(IServiceProvider services, IHostEnvironment env) : IHostedService

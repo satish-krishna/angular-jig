@@ -35,16 +35,17 @@ public sealed class FakeWidgetModule : IEntityModule
 
     public async Task SeedAsync(AppDbContext db, CancellationToken ct)
     {
-        if (await db.Set<Widget>().AnyAsync(ct))
-        {
-            return;
-        }
-
         db.Set<Widget>().AddRange(new Widget { Id = "w1", Name = "Sprocket" }, new Widget { Id = "w2", Name = "Cog" });
         await db.SaveChangesAsync(ct);
     }
 
-    public void RegisterDeleteHandlers(DeleteHandlerRegistry registry)
-    {
-    }
+    public void RegisterDeleteHandlers(DeleteHandlerRegistry registry) =>
+        registry.Register("widget-owner", (_, id, _) =>
+        {
+            DeletedOwners.Add(id);
+            return Task.CompletedTask;
+        });
+
+    /// <summary>Ids the registered delete handler has been run for.</summary>
+    public List<string> DeletedOwners { get; } = [];
 }

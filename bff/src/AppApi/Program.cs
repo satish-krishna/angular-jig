@@ -73,7 +73,14 @@ app.MapGet("/api/public/ping", () => Results.Ok(new { status = "ok", service = "
 app.MapMeEndpoints();
 
 var api = app.MapGroup("/api");
-foreach (var module in app.Services.GetServices<IEntityModule>())
+var modules = app.Services.GetServices<IEntityModule>().ToList();
+var deleteHandlers = app.Services.GetRequiredService<DeleteHandlerRegistry>();
+foreach (var module in modules)
+{
+    module.RegisterDeleteHandlers(deleteHandlers);
+}
+
+foreach (var module in modules)
 {
     module.MapEndpoints(api);
 }

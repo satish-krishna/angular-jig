@@ -5,7 +5,8 @@ namespace AppApi.Entities;
 
 /// <summary>
 /// One entity's server side: its EF model, its endpoints, its sample rows and the cleanup it owes other
-/// entities when they are deleted. The generator emits one per entity; AppApi discovers them from DI.
+/// entities when they are deleted. The generator emits one per entity; AppApi discovers them from DI. Modules are
+/// registered as singletons: keep no per-request state in one, and resolve scoped services from the parameters you are given.
 /// </summary>
 public interface IEntityModule
 {
@@ -15,8 +16,8 @@ public interface IEntityModule
     void MapEndpoints(IEndpointRouteBuilder api);
 
     /// <summary>
-    /// Called in Development only, never in Production. The module must leave a table that already has rows
-    /// alone: a second start must not duplicate the sample data.
+    /// Called in Development only, never in Production, and only when none of the entities this module adds has
+    /// rows yet: the host enforces that, so a module need not guard against a second start.
     /// </summary>
     Task SeedAsync(AppDbContext db, CancellationToken ct);
 
