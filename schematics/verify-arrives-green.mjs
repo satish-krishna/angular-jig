@@ -230,10 +230,19 @@ try {
   if (createdSpecsDir) rmSync(join(root, 'specs'), { recursive: true, force: true });
   run('git', ['checkout', '--', 'src/app']);
   run('git', ['clean', '-fdq', '--', 'src/app']);
-  // The entity kind also writes each entity's contract into the BFF's Contracts folder.
+  // The entity kind also writes each entity's contract into the BFF's Contracts folder...
   run('git', ['clean', '-fq', '--', 'bff/src/AppApi/Contracts/*.schema.json']);
+  // ...and each entity's server seed, under AppApi/Entities/<Plural>/. Remove the folders the generation created, once empty.
+  run('git', ['clean', '-fq', '--', 'bff/src/AppApi/Entities/*/*.seed.json']);
+  const entitiesDir = join(root, 'bff', 'src', 'AppApi', 'Entities');
+  if (existsSync(entitiesDir)) {
+    for (const entry of readdirSync(entitiesDir)) {
+      const dir = join(entitiesDir, entry);
+      if (statSync(dir).isDirectory() && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true });
+    }
+  }
   if (!hadDist) rmSync(join(root, 'dist'), { recursive: true, force: true });
-  const left = run('git', ['status', '--porcelain', '--', 'src/app', 'bff/src/AppApi/Contracts']).out.trim();
+  const left = run('git', ['status', '--porcelain', '--', 'src/app', 'bff/src/AppApi/Contracts', 'bff/src/AppApi/Entities']).out.trim();
   record('src/app restored to the committed state', left === '', left);
 }
 

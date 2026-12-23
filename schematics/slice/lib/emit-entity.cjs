@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Kind `entity`: zod schemas (full record and write), contract JSON, root service, example data, service spec.
+ * Kind `entity`: zod schemas (full record and write), contract JSON, HTTP-backed root service, server seed JSON, service spec.
  * Every function returns file content as a string. Spec text reaches the output only
  * through `lit()` (JSON.stringify) or `value()`.
  */
@@ -9,7 +9,6 @@
 const {
   cap,
   camel,
-  kebab,
   lit,
   value,
   file,
@@ -17,7 +16,6 @@ const {
   changeField,
   changedValue,
   candidateLines,
-  camelFromKebab,
 } = require('./naming.cjs');
 const vm = require('node:vm');
 const { contractJson } = require('../../../scripts/contract-json.cjs');
@@ -149,72 +147,48 @@ function refTargets(ctx) {
 /** @param {ReturnType<import('./naming.cjs').buildContext>} ctx */
 function service(ctx) {
   const { Entity, entity, entityKebab, list } = ctx;
-  const targets = refTargets(ctx);
   const manyRefs = ctx.refs.filter((f) => f.many);
-  const angularImports = ['Injectable', ...(targets.length ? ['effect', 'inject'] : []), 'signal'];
-  const out = [`import { ${angularImports.join(', ')} } from '@angular/core';`];
-  for (const t of targets) {
-    out.push(`import { ${t.entity}Service } from '../${kebab(t.entity)}/${kebab(t.entity)}.service';`);
-  }
-  out.push(
+  const URL = `${ctx.upperPlural}_URL`;
+  const plural = ctx.spec.labels.plural;
+  const out = [
+    "import { HttpClient, HttpErrorResponse, httpResource } from '@angular/common/http';",
+    "import { Injectable, computed, inject, linkedSignal } from '@angular/core';",
+    "import { firstValueFrom } from 'rxjs';",
     `import type { ${Entity}, ${Entity}FormModel } from './${entityKebab}.schema';`,
-    `import { EXAMPLE_${ctx.upperPlural} } from './${entityKebab}-example-data';`,
     '',
+    `const ${URL} = ${lit(`/api/${ctx.plural}`)};`,
+    '',
+    '/**',
+    ` * The ${plural} of the shared store, read and written through the BFF. The list is empty while it loads`,
+    ' * and when the request fails; `loading` and `error` say which. A rejected write carries the',
+    ' * HttpErrorResponse, so the caller decides what to tell the user.',
+    ' */',
     "@Injectable({ providedIn: 'root' })",
     `export class ${Entity}Service {`,
-  );
-  if (targets.length) {
-    out.push('  // Dependencies point one way only: this entity knows about the entities it references,');
-    out.push('  // never the reverse. A referenced service that imported this one would be a cycle.');
-    for (const t of targets) out.push(`  private readonly ${camel(t.entity)}Service = inject(${t.entity}Service);`);
-    out.push('');
-  }
-  out.push(
-    `  private readonly _${list} = signal<${Entity}[]>(EXAMPLE_${ctx.upperPlural});`,
-    `  private readonly _nextId = signal(Math.max(0, ...EXAMPLE_${ctx.upperPlural}.map((item) => parseInt(item.id, 10))) + 1);`,
+    '  private readonly http = inject(HttpClient);',
+    `  private readonly resource = httpResource<${Entity}[]>(() => ${URL});`,
+    '',
+    '  // Writable so a write can show its result before the next reload; a fresh server list replaces it.',
+    `  private readonly _${list} = linkedSignal<readonly ${Entity}[]>(() => (this.resource.hasValue() ? this.resource.value() : []));`,
     '',
     `  readonly ${list} = this._${list}.asReadonly();`,
+    '  readonly loading = this.resource.isLoading;',
+    '  readonly error = computed(() => {',
+    '    const failure = this.resource.error();',
+    '    if (!failure) return null;',
+    "    const status = failure instanceof HttpErrorResponse && failure.status > 0 ? failure.status : 'no response';",
+    `    return \`Could not load ${plural} (\${status}).\`;`,
+    '  });',
     '',
-  );
-
-  if (targets.length) {
-    out.push('  constructor() {');
-    out.push('    // Prune references to records that no longer exist, so removing one detaches it everywhere.');
-    out.push('    // The `changed` guard matters: this effect reads the list and writes it, so setting an');
-    out.push('    // equal-but-newly-allocated array would retrigger the effect forever.');
-    out.push('    effect(() => {');
-    for (const t of targets) {
-      out.push(`      const live${cap(camelFromKebab(t.plural))} = new Set(this.${camel(t.entity)}Service.${camelFromKebab(t.plural)}().map((item) => item.id));`);
-    }
-    out.push('      let changed = false;');
-    out.push(`      const pruned = this._${list}().map((item) => {`);
-    out.push('        let next = item;');
-    for (const f of ctx.refs) {
-      const live = `live${cap(camelFromKebab(f.ref.plural))}`;
-      if (f.many) {
-        out.push(`        const ${f.name} = next.${f.name}.filter((id) => ${live}.has(id));`);
-        out.push(`        if (${f.name}.length !== next.${f.name}.length) next = { ...next, ${f.name} };`);
-      } else if (f.required) {
-        out.push(`        if (next.${f.name} !== '' && !${live}.has(next.${f.name})) next = { ...next, ${f.name}: '' };`);
-      } else {
-        out.push(`        if (next.${f.name} !== null && !${live}.has(next.${f.name})) next = { ...next, ${f.name}: null };`);
-      }
-    }
-    out.push('        if (next !== item) changed = true;');
-    out.push('        return next;');
-    out.push('      });');
-    out.push(`      if (changed) this._${list}.set(pruned);`);
-    out.push('    });');
-    out.push('  }');
-    out.push('');
-  }
-
-  out.push(
     `  byId(id: string): ${Entity} | undefined {`,
     `    return this._${list}().find((item) => item.id === id);`,
     '  }',
     '',
-  );
+    '  reload(): void {',
+    '    this.resource.reload();',
+    '  }',
+    '',
+  ];
   for (const f of manyRefs) {
     out.push(
       `  for${f.ref.entity}(${camel(f.ref.entity)}Id: string): ${Entity}[] {`,
@@ -223,153 +197,184 @@ function service(ctx) {
       '',
     );
   }
-  const defaults = ctx.modelOnlyFields.map((f) => `${f.name}: ${value(f.default)}, `).join('');
   out.push(
-    `  create(candidate: ${Entity}FormModel): ${Entity} {`,
-    `    const ${entity}: ${Entity} = { id: String(this._nextId()), ${defaults}...candidate };`,
-    `    this._${list}.update((items) => [...items, ${entity}]);`,
-    '    this._nextId.update((n) => n + 1);',
-    `    return ${entity};`,
+    `  async create(candidate: ${Entity}FormModel): Promise<${Entity}> {`,
+    `    const created = await firstValueFrom(this.http.post<${Entity}>(${URL}, candidate));`,
+    `    this._${list}.update((items) => [...items, created]);`,
+    '    return created;',
     '  }',
     '',
-    `  update(id: string, patch: Partial<${Entity}FormModel>): void {`,
-    `    this._${list}.update((items) => items.map((item) => (item.id === id ? { ...item, ...patch } : item)));`,
+    `  async update(id: string, patch: ${Entity}FormModel): Promise<${Entity}> {`,
+    `    const updated = await firstValueFrom(this.http.put<${Entity}>(\`\${${URL}}/\${encodeURIComponent(id)}\`, patch));`,
+    `    this._${list}.update((items) => items.map((item) => (item.id === id ? updated : item)));`,
+    '    return updated;',
     '  }',
     '',
-    '  remove(id: string): void {',
+    '  /** Deletes, then reloads, because the server also clears references to the record from other entities. */',
+    '  async remove(id: string): Promise<void> {',
+    `    await firstValueFrom(this.http.delete<void>(\`\${${URL}}/\${encodeURIComponent(id)}\`));`,
     `    this._${list}.update((items) => items.filter((item) => item.id !== id));`,
+    '    this.reload();',
     '  }',
     '}',
   );
   return file(out);
 }
 
-/** @param {ReturnType<import('./naming.cjs').buildContext>} ctx */
-function exampleData(ctx) {
-  const rows = ctx.spec.examples ?? [];
-  const out = [`import type { ${ctx.Entity} } from './${ctx.entityKebab}.schema';`, ''];
-  out.push('/**');
-  out.push(' * Example data. Not real records.');
-  if (ctx.refs.length) out.push(' * Reference ids point at the example rows of the entity they name.');
-  out.push(' */');
-  if (rows.length === 0) {
-    out.push(`export const EXAMPLE_${ctx.upperPlural}: ${ctx.Entity}[] = [];`);
-    return file(out);
-  }
-  out.push(`export const EXAMPLE_${ctx.upperPlural}: ${ctx.Entity}[] = [`);
-  rows.forEach((row, i) => {
-    const props = [`id: ${lit(String(i + 1))}`, ...ctx.fields.map((f) => `${f.name}: ${value(row[f.name])}`)];
-    out.push(`  { ${props.join(', ')} },`);
+/**
+ * The server seed: the spec's examples as a JSON array, ids "1".."n" by row position. The API loads it
+ * into an empty table in Development.
+ * @param {ReturnType<import('./naming.cjs').buildContext>} ctx
+ */
+function seed(ctx) {
+  const rows = (ctx.spec.examples ?? []).map((row, i) => {
+    const record = { id: String(i + 1) };
+    for (const f of ctx.fields) record[f.name] = row[f.name];
+    return record;
   });
-  out.push('];');
-  return file(out);
+  return `${JSON.stringify(rows, null, 2)}\n`;
+}
+
+/** The spec's examples as TypeScript record literals, one per line, ids "1".."n". */
+function exampleRows(ctx) {
+  return (ctx.spec.examples ?? []).map((row, i) => {
+    const props = [`id: ${lit(String(i + 1))}`, ...ctx.fields.map((f) => `${f.name}: ${value(row[f.name])}`)];
+    return `  { ${props.join(', ')} },`;
+  });
 }
 
 /** @param {ReturnType<import('./naming.cjs').buildContext>} ctx */
 function serviceSpec(ctx) {
   const { Entity, list, entityKebab } = ctx;
+  const URL = `/api/${ctx.plural}`;
+  const plural = ctx.spec.labels.plural;
   const target = changeField(ctx);
-  const other = ctx.formFields.find((f) => f !== target);
+  const rows = ctx.spec.examples ?? [];
+  const manyRefs = ctx.refs.filter((f) => f.many && rows.some((r) => r[f.name].length > 0));
+  const candidate = (indent) => candidateLines(ctx, indent).join('\n');
+  const defaults = ctx.modelOnlyFields.map((f) => `${f.name}: ${value(f.default)}, `).join('');
   const out = [
+    "import { provideHttpClient } from '@angular/common/http';",
+    "import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';",
+    "import { ApplicationRef } from '@angular/core';",
     "import { TestBed } from '@angular/core/testing';",
     `import { ${Entity}Service } from './${entityKebab}.service';`,
-    `import { EXAMPLE_${ctx.upperPlural} } from './${entityKebab}-example-data';`,
+    `import type { ${Entity}, ${Entity}FormModel } from './${entityKebab}.schema';`,
+    '',
+    `const URL = ${lit(URL)};`,
+    '',
+    '/** A valid write model, and the record the server answers it with: its id and server-owned defaults added. */',
+    `const CANDIDATE: ${Entity}FormModel = {`,
+    candidate('  '),
+    '};',
+    `const CREATED: ${Entity} = { id: '9', ${defaults}...CANDIDATE };`,
+    '',
+    '/** The spec\'s examples, as the server would return them. */',
+    `const EXAMPLES: ${Entity}[] = ${rows.length ? '[' : '[];'}`,
   ];
-  const targets = refTargets(ctx);
-  const rows = ctx.spec.examples ?? [];
-  const pruneTests = [];
-  for (const t of targets) {
-    for (const f of t.fields) {
-      if (rows.some((r) => (f.many ? r[f.name].length > 0 : r[f.name] !== null))) pruneTests.push({ t, f });
-    }
-  }
-  const imported = new Set();
-  for (const { t } of pruneTests) {
-    if (!imported.has(t.entity)) {
-      imported.add(t.entity);
-      out.push(`import { ${t.entity}Service } from '../${kebab(t.entity)}/${kebab(t.entity)}.service';`);
-    }
-  }
-  out.push('', `describe('${Entity}Service', () => {`, '  beforeEach(() => TestBed.configureTestingModule({}));', '');
-  const candidate = (indent) => candidateLines(ctx, indent).join('\n');
+  if (rows.length) out.push(...exampleRows(ctx), '];');
   out.push(
-    "  it('seeds from example data', () => {",
-    `    expect(TestBed.inject(${Entity}Service).${list}().length).toBe(EXAMPLE_${ctx.upperPlural}.length);`,
+    '',
+    `describe('${Entity}Service', () => {`,
+    '  let http: HttpTestingController;',
+    '',
+    '  beforeEach(() => {',
+    '    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });',
+    '    http = TestBed.inject(HttpTestingController);',
     '  });',
     '',
-    "  it('creates a record with a fresh id and returns it', () => {",
+    '  afterEach(() => http.verify());',
+    '',
+    '  /** Lets the resource take in the response it was just flushed. */',
+    '  async function settle(): Promise<void> {',
+    '    TestBed.tick();',
+    '    await TestBed.inject(ApplicationRef).whenStable();',
+    '  }',
+    '',
+    '  /** Creates the service and answers its first list request. */',
+    `  async function load(rows: ${Entity}[]): Promise<${Entity}Service> {`,
     `    const service = TestBed.inject(${Entity}Service);`,
-    `    const before = service.${list}().length;`,
-    '    const created = service.create({',
-    candidate('      '),
-    '    });',
-    `    expect(service.${list}().length).toBe(before + 1);`,
-    `    expect(service.byId(created.id)?.${ctx.formFields[0].name}).toEqual(created.${ctx.formFields[0].name});`,
-  );
-  for (const f of ctx.modelOnlyFields) {
-    out.push(`    expect(created.${f.name}).toEqual(${value(f.default)});`);
-  }
-  out.push(
+    '    TestBed.tick();',
+    "    http.expectOne({ method: 'GET', url: URL }).flush(rows);",
+    '    await settle();',
+    '    return service;',
+    '  }',
+    '',
+    `  it('loads the list from GET ${URL}', async () => {`,
+    `    const service = TestBed.inject(${Entity}Service);`,
+    '    TestBed.tick();',
+    '    expect(service.loading()).toBe(true);',
+    `    expect(service.${list}()).toEqual([]);`,
+    "    http.expectOne({ method: 'GET', url: URL }).flush(EXAMPLES);",
+    '    await settle();',
+    '    expect(service.loading()).toBe(false);',
+    '    expect(service.error()).toBeNull();',
+    `    expect(service.${list}()).toEqual(EXAMPLES);`,
     '  });',
     '',
-    "  it('updates only the fields it is given', () => {",
+    "  it('exposes an error and an empty list when the API answers 503', async () => {",
     `    const service = TestBed.inject(${Entity}Service);`,
-    '    const created = service.create({',
-    candidate('      '),
-    '    });',
-    `    service.update(created.id, { ${target.name}: ${value(changedValue(target))} });`,
-    `    expect(service.byId(created.id)?.${target.name}).toEqual(${value(changedValue(target))});`,
-  );
-  if (other) out.push(`    expect(service.byId(created.id)?.${other.name}).toEqual(created.${other.name});`);
-  out.push(
+    '    TestBed.tick();',
+    "    http.expectOne({ method: 'GET', url: URL }).flush('down', { status: 503, statusText: 'Service Unavailable' });",
+    '    await settle();',
+    `    expect(service.error()).toBe(${lit(`Could not load ${plural} (503).`)});`,
+    `    expect(service.${list}()).toEqual([]);`,
+    '    expect(service.loading()).toBe(false);',
     '  });',
     '',
-    "  it('removes a record', () => {",
-    `    const service = TestBed.inject(${Entity}Service);`,
-    '    const created = service.create({',
-    candidate('      '),
-    '    });',
-    '    service.remove(created.id);',
-    '    expect(service.byId(created.id)).toBeUndefined();',
+    "  it('creates a record: posts the write model and adds exactly the record the server returns', async () => {",
+    '    const service = await load([]);',
+    '    const pending = service.create(CANDIDATE);',
+    "    const request = http.expectOne({ method: 'POST', url: URL });",
+    '    expect(request.request.body).toEqual(CANDIDATE);',
+    '    request.flush(CREATED, { status: 201, statusText: \'Created\' });',
+    '    await expect(pending).resolves.toEqual(CREATED);',
+    `    expect(service.${list}()).toEqual([CREATED]);`,
+    "    expect(service.byId('9')).toEqual(CREATED);",
+    '  });',
+    '',
+    "  it('leaves the list alone and rejects with the HttpErrorResponse when a create is refused', async () => {",
+    '    const service = await load([]);',
+    '    const pending = service.create(CANDIDATE);',
+    "    http.expectOne({ method: 'POST', url: URL }).flush('no', { status: 401, statusText: 'Unauthorized' });",
+    '    await expect(pending).rejects.toMatchObject({ status: 401 });',
+    `    expect(service.${list}()).toEqual([]);`,
+    '  });',
+    '',
+    "  it('updates a record: puts the full write model and shows the record the server returns', async () => {",
+    '    const service = await load([CREATED]);',
+    `    const changes: ${Entity}FormModel = { ...CANDIDATE, ${target.name}: ${value(changedValue(target))} };`,
+    "    const pending = service.update('9', changes);",
+    `    const request = http.expectOne({ method: 'PUT', url: \`\${URL}/9\` });`,
+    '    expect(request.request.body).toEqual(changes);',
+    '    request.flush({ ...CREATED, ...changes });',
+    '    await pending;',
+    `    expect(service.byId('9')?.${target.name}).toEqual(${value(changedValue(target))});`,
+    '  });',
+    '',
+    "  it('remove deletes, then reloads so server-side pruning shows', async () => {",
+    '    const service = await load([CREATED]);',
+    "    const pending = service.remove('9');",
+    "    http.expectOne({ method: 'DELETE', url: `${URL}/9` }).flush(null, { status: 204, statusText: 'No Content' });",
+    '    await pending;',
+    '    TestBed.tick();',
+    "    http.expectOne({ method: 'GET', url: URL }).flush([]);",
+    '    await settle();',
+    `    expect(service.${list}()).toEqual([]);`,
     '  });',
   );
-  for (const { t, f } of pruneTests) {
-    const tName = camel(t.entity);
+  for (const f of manyRefs) {
     out.push(
       '',
-      `  it('detaches ${f.name} once the ${t.entity} it points at is removed', () => {`,
-      `    const ${tName}Service = TestBed.inject(${t.entity}Service);`,
-      `    const service = TestBed.inject(${Entity}Service);`,
+      `  it('lists the records for one ${f.ref.entity}', async () => {`,
+      '    const service = await load(EXAMPLES);',
+      `    const assigned = EXAMPLES.find((item) => item.${f.name}.length > 0)!;`,
+      `    expect(service.for${f.ref.entity}(assigned.${f.name}[0]).map((item) => item.id)).toContain(assigned.id);`,
+      '  });',
     );
-    if (f.many) {
-      out.push(
-        `    const assigned = service.${list}().find((item) => item.${f.name}.length > 0);`,
-        '    expect(assigned).toBeDefined();',
-        `    const targetId = assigned!.${f.name}[0];`,
-        `    ${tName}Service.remove(targetId);`,
-        '    TestBed.flushEffects();',
-        `    expect(service.byId(assigned!.id)?.${f.name}).not.toContain(targetId);`,
-        '  });',
-        '',
-        `  it('lists the records for one ${t.entity}', () => {`,
-        `    const service = TestBed.inject(${Entity}Service);`,
-        `    const assigned = service.${list}().find((item) => item.${f.name}.length > 0)!;`,
-        `    expect(service.for${t.entity}(assigned.${f.name}[0]).map((item) => item.id)).toContain(assigned.id);`,
-        '  });',
-      );
-    } else {
-      out.push(
-        `    const linked = service.${list}().find((item) => item.${f.name} !== null && item.${f.name} !== '');`,
-        '    expect(linked).toBeDefined();',
-        `    ${tName}Service.remove(linked!.${f.name}!);`,
-        '    TestBed.flushEffects();',
-        `    expect(service.byId(linked!.id)?.${f.name}).toBe(${f.required ? "''" : 'null'});`,
-        '  });',
-      );
-    }
   }
   out.push('});');
   return file(out);
 }
 
-module.exports = { schema, contract, service, exampleData, serviceSpec, refTargets, blankValue };
+module.exports = { schema, contract, service, seed, serviceSpec, refTargets, blankValue };

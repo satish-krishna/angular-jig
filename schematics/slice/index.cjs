@@ -44,7 +44,7 @@ function generateFiles(spec, kinds = spec.kinds) {
     files.set(ctx.paths.schema, entity.schema(ctx));
     files.set(ctx.paths.contract, entity.contract(ctx));
     files.set(ctx.paths.service, entity.service(ctx));
-    files.set(ctx.paths.example, entity.exampleData(ctx));
+    files.set(ctx.paths.seed, entity.seed(ctx));
     files.set(ctx.paths.serviceSpec, entity.serviceSpec(ctx));
   }
   if (kinds.includes('form')) {

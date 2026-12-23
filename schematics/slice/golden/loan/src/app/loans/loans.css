@@ -39,3 +39,7 @@
 .loans__actions {
   @apply flex gap-2;
 }
+
+.loans__problem {
+  @apply flex flex-wrap items-center gap-3;
+}

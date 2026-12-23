@@ -1,11 +1,11 @@
 ---
 name: slice-generator
-description: Generates domain entities, schema-driven forms, and manage (CRUD list) screens from a JSON spec instead of writing them by hand. Use before creating a model, a service, a zod form schema, an example-data file, a form component, or a table/cards list screen with create, edit, delete, search and filter. Run `ng generate slice --spec specs/<entity>.json`, then wire the result in.
+description: Generates domain entities, schema-driven forms, and manage (CRUD list) screens from a JSON spec instead of writing them by hand. Use before creating a model, a service, a zod form schema, a seed file, a form component, or a table/cards list screen with create, edit, delete, search and filter. Run `ng generate slice --spec specs/<entity>.json`, then wire the result in.
 ---
 
 # Slice generator
 
-Three kinds of code in this app are generated, not hand-written: the domain entity (model, zod schema, service, example data), the schema-driven form component, and the manage screen (a routed CRUD list). You describe the entity once in a spec file and the `slice` schematic emits all of it in the house shape: sealed spartan primitives, signal forms with `validateStandardSchema`, a component-scoped ViewModel, icons registered with `provideIcons`, unit tests for the service and the ViewModel.
+Three kinds of code in this app are generated, not hand-written: the domain entity (zod schema, HTTP service, server seed data), the schema-driven form component, and the manage screen (a routed CRUD list). You describe the entity once in a spec file and the `slice` schematic emits all of it in the house shape: sealed spartan primitives, signal forms with `validateStandardSchema`, a component-scoped ViewModel, icons registered with `provideIcons`, unit tests for the service and the ViewModel.
 
 If you are about to write a `*.model.ts`, a `*.schema.ts`, a `*.service.ts`, a `*-form` component under `src/app/ui/`, or a list screen with a table, a create/edit dialog and a delete confirmation, stop and write a spec instead.
 
@@ -44,16 +44,16 @@ A `ref` field imports the target entity's service. Generate the entity that is r
 
 - `<entity>.model.ts`: the interface and one string-union type per enum field.
 - `<entity>.schema.ts`: the zod schema (one entry per field with `inForm` true, with `.meta({...} satisfies FormFieldMeta)`), exporting `<entity>Schema` and `type <Entity>FormModel = z.infer<...>`.
-- `<entity>.service.ts`: a root-provided `<Entity>Service` with a private signal seeded from example data, a readonly list signal named after `plural`, `byId`, `create`, `update`, `remove`. If the entity has `ref` fields, the service also prunes references to records that no longer exist, and a many-ref field gets a `for<Target>(id)` lookup.
-- `<entity>-example-data.ts`: the spec's `examples`, marked as example data. Ids are assigned `"1"`, `"2"`, and so on, by row position.
-- `<entity>.service.spec.ts`: tests for seeding, create, update, remove, and reference pruning.
+- `<entity>.service.ts`: a root-provided `<Entity>Service` that talks to `/api/<plural>` through the BFF. The list is an `httpResource`, exposed as a readonly signal named after `plural` (empty while loading or on error) with `loading` and `error` signals, `byId`, `reload`, and `create`, `update`, `remove`, which return promises and reject with the `HttpErrorResponse`. `remove` reloads afterwards, because the server prunes references to the deleted record. A many-ref field gets a `for<Target>(id)` lookup.
+- `bff/src/AppApi/Entities/<Plural>/<entity>.seed.json`: the spec's `examples` as server seed data, ids `"1"`, `"2"`, and so on, by row position. There is no browser example-data file any more.
+- `<entity>.service.spec.ts`: `HttpTestingController` tests for the list load, the 503 case, create, update and remove (with the reload), and the many-ref lookup. The fixture rows are the spec's examples, inline.
 
 `form` writes `src/app/ui/<entity>-form/<entity>-form.ts`, `<entity>-form.html` and `<entity>-form.css`: a standalone `<Entity>Form` component built from the schema. It has one `hlm-field` block per form field, chosen by type, an `initialValue` input reseeded through a `linkedSignal` compared by value, a `save<Entity>` output and a `cancel` output. A `ref` field also gets a `<field>Options` input that the parent fills.
 
 `manage` writes, under `src/app/<plural>/`, a routed screen:
 
 - `<plural>.ts`: a thin component with `providers: [<Plural>ViewModel]`, `templateUrl` and `styleUrl`.
-- `<plural>.view-model.ts`: the ViewModel with search, the select and toggle filters, the optional sort, editing state, `startCreate` (absent when the spec sets `createRoute`: create is then a link to that route), `startEdit`, `cancel`, `save`, `remove`, and the option lists for ref fields.
+- `<plural>.view-model.ts`: the ViewModel with search, the select and toggle filters, the optional sort, editing state, `startCreate` (absent when the spec sets `createRoute`: create is then a link to that route), `startEdit`, `cancel`, `save(model, dialog)` and `remove` (both await the service; a refused write sets `saveError` or `removeError` and a refused save leaves the dialog open), `reload`, `loading`, `loadError`, `canWrite` (true only for an authenticated session, read from `AuthSessionService`), and the option lists for ref fields. The template renders the loading and error states in the empty row and shows the create, edit and delete controls only when `canWrite()` is true; guests get a read-only table.
 - `<plural>.html`: a table in a scroll container (no stacked cards), the select and toggle filters the spec asks for, an edit dialog hosting the generated form, a create dialog hosting it too (or, with `createRoute`, a create link instead), a delete confirmation dialog, an empty state, and, when the spec sets `summary`, a footer with a count, plus a "sorted by" line only when `sort` is also set. Classes are BEM on the `<plural>` block.
 - `<plural>.css`: a layout-only stylesheet for those BEM classes.
 - `<plural>.view-model.spec.ts`: ViewModel tests.
@@ -64,7 +64,7 @@ A `ref` field imports the target entity's service. Generate the entity that is r
 - Navigation. The route exists after generation; add the link to the shell yourself.
 - Dashboards, stat tiles, detail pages, tabs, wizards, settings screens, and any other bespoke screen. Build those by hand on top of the generated services, with their own ViewModels.
 - Cross-entity computed columns (for example a count of related records). Add a method to a hand-written ViewModel, or a bespoke screen.
-- Backend access. Services are in-memory and seeded from the example data.
+- The .NET endpoints those calls hit, and the BFF route entries. They are separate steps of the generator; until they exist the service's requests fail and the screen shows its error state.
 - More than three filters, clickable column sorting, avatar or custom cells, columns that show a `ref` field, and multi-select form controls.
 
 ## The spec

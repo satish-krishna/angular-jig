@@ -233,7 +233,83 @@ describe('what the generated code may and may not contain', () => {
         expect(template.includes('Dr. Ion'), path).toBe(false);
       }
     }
-    expect(files.get('src/app/loan/loan-example-data.ts')).toContain(JSON.stringify(`It's "quoted" & done`));
+    expect(JSON.parse(files.get('bff/src/AppApi/Entities/Loans/loan.seed.json'))[0].reference).toBe(`It's "quoted" & done`);
+  });
+});
+
+describe('services call the API through the BFF', () => {
+  it.each(FIXTURES)('%s: the service is HTTP-backed and no browser example-data file is emitted', async (name) => {
+    const files = await generateFixture(name);
+    const service = files.get(`src/app/${name}/${name}.service.ts`);
+    expect(service).toContain('httpResource<');
+    expect(service).toContain(`'/api/`);
+    expect(service).toMatch(/async create\(candidate: \w+FormModel\): Promise</);
+    expect(service).toMatch(/async update\(id: string, patch: \w+FormModel\): Promise</);
+    expect(service).toMatch(/async remove\(id: string\): Promise<void>/);
+    expect(service).toContain('this.reload();');
+    expect(service).not.toMatch(/example/i);
+    expect(service).not.toMatch(/effect\(|\.subscribe\(/);
+    expect([...files.keys()].filter((path) => /example-data/.test(path))).toEqual([]);
+    for (const [path, content] of files) if (path.endsWith('.ts')) expect(content, path).not.toMatch(/example-data|EXAMPLE_/);
+  });
+
+  it.each(FIXTURES)('%s: the spec examples become the server seed, ids "1".."n" in row order', async (name) => {
+    const data = JSON.parse(readFixture(name));
+    const Plural = data.plural.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('');
+    const seed = JSON.parse((await generateFixture(name)).get(`bff/src/AppApi/Entities/${Plural}/${name}.seed.json`));
+    expect(seed.map((r) => r.id)).toEqual(data.examples.map((_, i) => String(i + 1)));
+    data.examples.forEach((row, i) => expect(seed[i]).toEqual({ id: String(i + 1), ...row }));
+    expect(Object.keys(seed[0])).toEqual(['id', ...data.fields.map((f) => f.name)]);
+  });
+
+  it('a spec with no examples seeds an empty array', () => {
+    const data = JSON.parse(readFixture('book'));
+    data.examples = [];
+    const files = generateFiles(parseSpec(data).spec);
+    expect(JSON.parse(files.get('bff/src/AppApi/Entities/Books/book.seed.json'))).toEqual([]);
+    expect(files.get('src/app/book/book.service.spec.ts')).toContain('const EXAMPLES: Book[] = [];');
+  });
+
+  it.each(FIXTURES)('%s: the service spec drives the four behaviors through HttpTestingController', async (name) => {
+    const specSource = (await generateFixture(name)).get(`src/app/${name}/${name}.service.spec.ts`);
+    expect(specSource).toContain('provideHttpClientTesting()');
+    expect(specSource).toContain('HttpTestingController');
+    expect(specSource).toMatch(/it\('loads the list from GET \/api\/[a-z-]+'/);
+    expect(specSource).toContain("it('exposes an error and an empty list when the API answers 503'");
+    expect(specSource).toContain("it('creates a record: posts the write model and adds exactly the record the server returns'");
+    expect(specSource).toContain("it('remove deletes, then reloads so server-side pruning shows'");
+    expect(specSource).toContain("id: '9'");
+  });
+
+  it.each(FIXTURES)('%s: the manage ViewModel awaits writes, exposes errors and gates writes on the session', async (name) => {
+    const files = await generateFixture(name);
+    const plural = parseSpec(JSON.parse(readFixture(name))).spec.plural;
+    const vm = files.get(`src/app/${plural}/${plural}.view-model.ts`);
+    const html = files.get(`src/app/${plural}/${plural}.html`);
+    const vmSpec = files.get(`src/app/${plural}/${plural}.view-model.spec.ts`);
+    expect(vm).toContain("import { AuthSessionService } from '@angular-jig/bff-auth';");
+    expect(vm).toContain('readonly canWrite = computed(() => this.session.isAuthenticated());');
+    expect(vm).toMatch(/async save\(model: \w+FormModel, dialog: \{ close\(\): void \}\): Promise<void>/);
+    expect(vm).toMatch(/await this\.\w+Service\.(create|update)\(/);
+    expect(vm).toMatch(/async remove\(id: string\): Promise<void>/);
+    expect(vm).not.toMatch(/\.subscribe\(/);
+    expect(html).toContain('vm.save($event, ');
+    expect(html).not.toMatch(/vm\.save\(\$event\); /);
+    expect(html).toContain('@if (vm.canWrite())');
+    expect(html).toContain('vm.loading()');
+    expect(html).toContain('vm.loadError()');
+    expect(html).toContain('vm.saveError()');
+    expect(html).toContain('vm.removeError()');
+    expect(vmSpec).toContain("a 401 on save sets saveError and keeps the dialog open");
+  });
+
+  it('a createRoute screen has no create call and no create dialog, and gates its link on canWrite', () => {
+    const data = JSON.parse(readFixture('book'));
+    data.manage.createRoute = '/books/new';
+    const files = generateFiles(parseSpec(data).spec);
+    const html = files.get('src/app/books/books.html');
+    expect(html).toMatch(/@if \(vm\.canWrite\(\)\) \{\s*<a hlmBtn \[routerLink\]="vm\.createRoute"/);
+    expect(files.get('src/app/books/books.view-model.ts')).not.toMatch(/\.create\(/);
   });
 });
 
@@ -452,7 +528,7 @@ describe('the schematic through the devkit runner', () => {
 
   it('generateFiles emits only the kinds it is given', () => {
     const spec = parseSpec(JSON.parse(readFixture('book'))).spec;
-    expect([...generateFiles(spec, ['entity']).keys()].every((p) => p.startsWith('src/app/book/') || p === 'bff/src/AppApi/Contracts/book.schema.json')).toBe(true);
+    expect([...generateFiles(spec, ['entity']).keys()].every((p) => p.startsWith('src/app/book/') || p === 'bff/src/AppApi/Contracts/book.schema.json' || p === 'bff/src/AppApi/Entities/Books/book.seed.json')).toBe(true);
     expect([...generateFiles(spec, ['form']).keys()].every((p) => p.startsWith('src/app/ui/book-form/'))).toBe(true);
   });
 
