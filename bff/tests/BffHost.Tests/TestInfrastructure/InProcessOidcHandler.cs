@@ -67,7 +67,7 @@ public sealed class InProcessOidcHandler : HttpMessageHandler
         Uri authorizeUri,
         string subject = "user-42",
         string name = "Commander Nova",
-        string email = "nova@heroops.local",
+        string email = "nova@jig.local",
         string sid = "idp-sid-1",
         string? overrideChallenge = null)
     {

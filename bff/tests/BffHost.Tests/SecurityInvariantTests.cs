@@ -67,7 +67,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         using var client = factory.CreateHttpsClient();
 
         // Start two concurrent logins in two tabs -> distinct per-transaction cookie names!
-        using var loginTab1 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/missions"));
+        using var loginTab1 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/settings"));
         using var loginTab2 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/recruit"));
 
         Assert.Equal(HttpStatusCode.Redirect, loginTab1.StatusCode);
@@ -255,7 +255,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         var authorizeUri = loginRes.Headers.Location!;
         var tx = ExtractTxCookie(loginRes);
         var state = QueryHelpers.ParseQuery(authorizeUri.Query)["state"].ToString();
-        var code = factory.OidcHandler.IssueCodeForAuthorizeRedirect(authorizeUri, subject: "hero-sub-7", sid: "sid-7");
+        var code = factory.OidcHandler.IssueCodeForAuthorizeRedirect(authorizeUri, subject: "user-sub-7", sid: "sid-7");
 
         // Complete carrying BOTH matching tx cookie AND matching current guest cookie -> upgrade succeeds!
         using var completeRes = await client.SendAsync(CreateUiPost(
@@ -269,7 +269,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         Assert.NotEqual(oldGuestCookie, authCookie1);
         var upgrade = Assert.Single(factory.UpgradeHandler.Upgrades);
         Assert.Equal(guestSessionDto!.GuestId, upgrade.GuestId);
-        Assert.Equal("hero-sub-7", upgrade.Subject);
+        Assert.Equal("user-sub-7", upgrade.Subject);
 
         // Old guest cookie is dead
         using var staleRes = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={oldGuestCookie}"]));
@@ -284,7 +284,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         var reloginUri = reloginRes.Headers.Location!;
         var reloginTx = ExtractTxCookie(reloginRes);
         var reloginState = QueryHelpers.ParseQuery(reloginUri.Query)["state"].ToString();
-        var reloginCode = factory.OidcHandler.IssueCodeForAuthorizeRedirect(reloginUri, subject: "hero-sub-8", sid: "sid-8");
+        var reloginCode = factory.OidcHandler.IssueCodeForAuthorizeRedirect(reloginUri, subject: "user-sub-8", sid: "sid-8");
 
         using var reloginComplete = await client.SendAsync(CreateUiPost(
             "/bff/callback/complete",
@@ -305,7 +305,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         var g2Uri = loginG2.Headers.Location!;
         var g2Tx = ExtractTxCookie(loginG2);
         var g2State = QueryHelpers.ParseQuery(g2Uri.Query)["state"].ToString();
-        var g2Code = factory.OidcHandler.IssueCodeForAuthorizeRedirect(g2Uri, subject: "hero-sub-9", sid: "sid-9");
+        var g2Code = factory.OidcHandler.IssueCodeForAuthorizeRedirect(g2Uri, subject: "user-sub-9", sid: "sid-9");
 
         // Omit guest2Cookie on completion -> login succeeds, merge skipped!
         using var g2Complete = await client.SendAsync(CreateUiPost(
@@ -381,7 +381,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         Assert.Equal("/", SessionLifecycleService.NormalizeLocalReturnUrl("/%5Cevil.example"));
         Assert.Equal("/", SessionLifecycleService.NormalizeLocalReturnUrl("/ok%0Ainjected"));
         Assert.Equal("/", SessionLifecycleService.NormalizeLocalReturnUrl("/ok%09tab"));
-        Assert.Equal("/missions?filter=active", SessionLifecycleService.NormalizeLocalReturnUrl("/missions?filter=active"));
+        Assert.Equal("/settings?filter=active", SessionLifecycleService.NormalizeLocalReturnUrl("/settings?filter=active"));
     }
 
     [Fact]
@@ -586,7 +586,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             using var client = factory.CreateHttpsClient();
 
             using var res1 = await client.GetAsync("/");
-            using var res2 = await client.GetAsync("/missions");
+            using var res2 = await client.GetAsync("/settings");
 
             Assert.Equal(HttpStatusCode.OK, res1.StatusCode);
             Assert.Equal(HttpStatusCode.OK, res2.StatusCode);

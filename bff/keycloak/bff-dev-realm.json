@@ -6,7 +6,7 @@
   "clients": [
     {
       "clientId": "angular-jig-bff",
-      "name": "Hero Ops Console BFF",
+      "name": "Angular Jig BFF",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
@@ -59,13 +59,13 @@
       "username": "commander",
       "enabled": true,
       "emailVerified": true,
-      "firstName": "Hero",
+      "firstName": "Dev",
       "lastName": "Commander",
-      "email": "commander@heroops.local",
+      "email": "commander@jig.local",
       "credentials": [
         {
           "type": "password",
-          "value": "hero123",
+          "value": "dev-password",
           "temporary": false
         }
       ],
@@ -77,11 +77,11 @@
       "emailVerified": true,
       "firstName": "Field",
       "lastName": "Operator",
-      "email": "operator@heroops.local",
+      "email": "operator@jig.local",
       "credentials": [
         {
           "type": "password",
-          "value": "hero123",
+          "value": "dev-password",
           "temporary": false
         }
       ],

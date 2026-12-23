@@ -16,7 +16,7 @@ import applied from './harness/gate/applied-index.mjs';
 // The shape plane is listed here as well as in .claude/hooks/check-component-shape.mjs
 // so that `npm run lint` enforces it. Before this, those fifteen rules ran ONLY
 // when the PostToolUse hook fired on an agent's edit -- a human in an editor, or
-// CI running lint, saw none of them. Across the entire Hero Ops Console build
+// CI running lint, saw none of them. Across an entire application build
 // the shape plane never once cited a rule in the firing log, and a plane that
 // fires for only one kind of author is only half a constitution.
 //

@@ -36,7 +36,7 @@ export const STACK_PORTS = {
 };
 
 export const DEFAULT_USER = process.env.E2E_USER ?? 'commander';
-export const DEFAULT_PASSWORD = process.env.E2E_PASSWORD ?? 'hero123';
+export const DEFAULT_PASSWORD = process.env.E2E_PASSWORD ?? 'dev-password';
 
 // What the SPA's own fetch sends. The BFF's UI guard on /bff and /api endpoints rejects a request without it.
 export const UI_XHR = { 'X-CSRF': '1', 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' };

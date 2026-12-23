@@ -17,7 +17,7 @@ dotnet dev-certs https --trust     # once per machine
 node bff/scripts/dev-stack.mjs     # from the repository root
 ```
 
-This starts DevIdp (`http://localhost:5100`), the sample API (`http://localhost:5002`), the BFF (`https://localhost:5001`) and `ng serve`. Open `https://localhost:5001`, not port 4200: the BFF serves the SPA and owns the session. Sign in as `commander` / `hero123` or `operator` / `hero123`. Ctrl+C stops everything.
+This starts DevIdp (`http://localhost:5100`), the sample API (`http://localhost:5002`), the BFF (`https://localhost:5001`) and `ng serve`. Open `https://localhost:5001`, not port 4200: the BFF serves the SPA and owns the session. Sign in as `commander` / `dev-password` or `operator` / `dev-password`. Ctrl+C stops everything.
 
 ## How a call reaches an API
 

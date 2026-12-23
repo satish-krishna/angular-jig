@@ -89,7 +89,7 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
         using var bff = CreateBff();
         using var client = bff.CreateHttpsClient();
 
-        var cookie = await DevIdpFlows.LoginThroughDevIdpAsync(_idp, client, "commander", "hero123");
+        var cookie = await DevIdpFlows.LoginThroughDevIdpAsync(_idp, client, "commander", "dev-password");
 
         using var sessionRes = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={cookie}"]));
         var session = await sessionRes.Content.ReadFromJsonAsync<SessionResponseDto>();
@@ -113,7 +113,7 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
     {
         using var bff = CreateBff();
         using var client = bff.CreateHttpsClient();
-        var cookie = await DevIdpFlows.LoginThroughDevIdpAsync(_idp, client, "operator", "hero123");
+        var cookie = await DevIdpFlows.LoginThroughDevIdpAsync(_idp, client, "operator", "dev-password");
 
         using var first = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
         var firstToken = (await first.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("authorization").GetString();

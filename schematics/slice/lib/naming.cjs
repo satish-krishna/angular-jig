@@ -5,19 +5,19 @@
 /** @param {string} s */
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** PascalCase to kebab-case: ThreatReport -> threat-report. @param {string} s */
+/** PascalCase to kebab-case: LoanRequest -> loan-request. @param {string} s */
 const kebab = (s) => s.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 
-/** PascalCase to camelCase: ThreatReport -> threatReport. @param {string} s */
+/** PascalCase to camelCase: LoanRequest -> threatReport. @param {string} s */
 const camel = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
-/** kebab-case to camelCase: threat-reports -> threatReports. @param {string} s */
+/** kebab-case to camelCase: loan-requests -> loanRequests. @param {string} s */
 const camelFromKebab = (s) => s.replace(/-([a-z0-9])/g, (_m, c) => c.toUpperCase());
 
-/** kebab-case to PascalCase: threat-reports -> ThreatReports. @param {string} s */
+/** kebab-case to PascalCase: loan-requests -> LoanRequests. @param {string} s */
 const pascalFromKebab = (s) => cap(camelFromKebab(s));
 
-/** kebab-case to CONSTANT_CASE: threat-reports -> THREAT_REPORTS. @param {string} s */
+/** kebab-case to CONSTANT_CASE: loan-requests -> LOAN_REQUESTS. @param {string} s */
 const constantFromKebab = (s) => s.replace(/-/g, '_').toUpperCase();
 
 /** camelCase to CONSTANT_CASE: powerClass -> POWER_CLASS. @param {string} s */

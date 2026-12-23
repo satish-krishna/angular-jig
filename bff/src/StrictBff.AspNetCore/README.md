@@ -46,7 +46,7 @@ Every downstream endpoint the SPA may call is listed. Nothing else under `/api/`
 ```json
 "ApiRoutes": [
   { "RouteId": "api-ops-assets", "Path": "/api/ops/assets", "Methods": ["GET"], "Policy": "GuestOrAuthenticated" },
-  { "RouteId": "api-heroes-item", "Path": "/api/heroes/{id}", "Methods": ["GET", "PUT", "DELETE"], "Policy": "AuthenticatedOnly" }
+  { "RouteId": "api-widgets-item", "Path": "/api/widgets/{id}", "Methods": ["GET", "PUT", "DELETE"], "Policy": "AuthenticatedOnly" }
 ]
 ```
 

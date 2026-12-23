@@ -10,7 +10,7 @@ const POLICY = { read: 'GuestOrAuthenticated', write: 'AuthenticatedOnly' };
 
 /**
  * The five routes of an entity, in a fixed order. Exact paths with `{id}`, never a catch-all.
- * @param {string} plural kebab-case plural, e.g. "threat-reports"
+ * @param {string} plural kebab-case plural, e.g. "loan-requests"
  */
 function routesFor(plural) {
   const base = `/api/${plural}`;
@@ -164,4 +164,42 @@ function upsertApiRoutes(text, plural) {
   return { text: out, changed: true };
 }
 
-module.exports = { upsertApiRoutes, routesFor };
+/**
+ * The inverse of upsertApiRoutes: drops every route whose RouteId starts with `api-<plural>-`, so deleting an
+ * entity leaves no route to a module that no longer exists. Same text-edit discipline: only array elements
+ * (and the comma that joined them) change.
+ * @param {string} text appsettings.json
+ * @param {string} plural
+ * @returns {{ text: string, changed: boolean }}
+ */
+function removeApiRoutes(text, plural) {
+  const array = findArray(text);
+  if (!array || array.close < 0) throw new Error('Could not locate the Bff:ApiRoutes array in appsettings.json to edit it.');
+  const prefix = `api-${plural}-`;
+  const doomed = array.elements.map((el) => {
+    try {
+      return String(JSON.parse(text.slice(el.start, el.end))?.RouteId ?? '').startsWith(prefix);
+    } catch {
+      return false;
+    }
+  });
+  if (!doomed.some(Boolean)) return { text, changed: false };
+
+  const els = array.elements;
+  const firstKept = doomed.findIndex((d) => !d);
+  const spans = [];
+  if (firstKept < 0) {
+    spans.push([array.open + 1, array.close]);
+  } else {
+    // Before the first kept element a route leaves with the comma that follows it; after it, with the comma before it.
+    for (let i = 0; i < els.length; i++) {
+      if (!doomed[i]) continue;
+      spans.push(i < firstKept ? [els[i].start, els[i + 1].start] : [els[i - 1].end, els[i].end]);
+    }
+  }
+  let out = text;
+  for (const [start, end] of spans.sort((a, b) => b[0] - a[0])) out = out.slice(0, start) + out.slice(end);
+  return { text: out, changed: true };
+}
+
+module.exports = { upsertApiRoutes, removeApiRoutes, routesFor };

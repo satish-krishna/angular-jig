@@ -91,7 +91,7 @@ dotnet dev-certs https --trust     # once per machine
 node bff/scripts/dev-stack.mjs     # SPA + BFF + DevIdp + sample API; open https://localhost:5001
 ```
 
-Sign in as `commander` / `hero123`, or continue as a guest. `npm start` alone serves the SPA on port 4200 without the BFF, so sign-in does not work there. The BFF, its identity provider and its checks are described in [bff/README.md](bff/README.md).
+Sign in as `commander` / `dev-password`, or continue as a guest. `npm start` alone serves the SPA on port 4200 without the BFF, so sign-in does not work there. The BFF, its identity provider and its checks are described in [bff/README.md](bff/README.md).
 
 Verification:
 

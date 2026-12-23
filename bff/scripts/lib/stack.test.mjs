@@ -85,7 +85,7 @@ test('assertOnRoute names a lost sign-in when a guard bounced the page', () => {
 test('resolveRoutes clicks a control that opens a record when the row carries no link', async () => {
   const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' });
-    res.end(req.url === '/roster' ? '<button onclick="location.href=\'/hero/7\'" aria-label="Edit Bob">e</button>' : '<p>page</p>');
+    res.end(req.url === '/roster' ? '<button onclick="location.href=\'/item/7\'" aria-label="Edit Bob">e</button>' : '<p>page</p>');
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -93,9 +93,9 @@ test('resolveRoutes clicks a control that opens a record when the row carries no
   try {
     const resolved = await resolveRoutes(await browser.newPage(), origin, [
       { path: 'roster', guard: 'none' },
-      { path: 'hero/:id', guard: 'none' },
+      { path: 'item/:id', guard: 'none' },
     ]);
-    assert.deepEqual(resolved.map((r) => r.path), ['roster', 'hero/7']);
+    assert.deepEqual(resolved.map((r) => r.path), ['roster', 'item/7']);
   } finally {
     await browser.close();
     await new Promise((r) => server.close(r));

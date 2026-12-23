@@ -3,7 +3,7 @@
 /**
  * The `slice` schematic: reads one spec file and emits the kinds it lists, or the subset --kinds names.
  *
- *   ng generate slice --spec specs/hero.json [--kinds entity|form|manage[,...]] [--force]
+ *   ng generate slice --spec specs/<entity>.json [--kinds entity|form|manage[,...]] [--force]
  *
  * Plain CommonJS, no compile step. Deterministic: the same spec yields byte-identical files.
  *

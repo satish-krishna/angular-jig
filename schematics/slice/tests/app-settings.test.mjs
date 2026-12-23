@@ -81,3 +81,33 @@ describe('upsertApiRoutes', () => {
     expect(routesOf(out).length).toBe(5);
   });
 });
+
+describe('removeApiRoutes', () => {
+  const { removeApiRoutes } = require('../lib/app-settings.cjs');
+
+  it('removes exactly the routes whose RouteId starts with api-<plural>-, and nothing else', () => {
+    const withBooks = upsertApiRoutes(REAL, 'books').text;
+    const { text, changed } = removeApiRoutes(withBooks, 'books');
+    expect(changed).toBe(true);
+    expect(routesOf(text)).toEqual(routesOf(REAL));
+    expect(text).toBe(REAL);
+  });
+
+  it('is a no-op when the entity has no routes', () => {
+    const { text, changed } = removeApiRoutes(REAL, 'books');
+    expect(changed).toBe(false);
+    expect(text).toBe(REAL);
+  });
+
+  it('removes routes at the start and in the middle of the array and keeps the JSON valid', () => {
+    const src = '{\n  "Bff": {\n    "ApiRoutes": [\n      { "RouteId": "api-books-list", "Path": "/api/books" },\n      { "RouteId": "api-keep", "Path": "/api/keep" },\n      { "RouteId": "api-books-get", "Path": "/api/books/{id}" },\n      { "RouteId": "api-tail", "Path": "/api/tail" }\n    ]\n  }\n}\n';
+    const { text } = removeApiRoutes(src, 'books');
+    expect(routesOf(text).map((r) => r.RouteId)).toEqual(['api-keep', 'api-tail']);
+  });
+
+  it('leaves an empty array when every route goes', () => {
+    const only = upsertApiRoutes('{ "Bff": { "ApiRoutes": [] } }', 'books').text;
+    const { text } = removeApiRoutes(only, 'books');
+    expect(routesOf(text)).toEqual([]);
+  });
+});

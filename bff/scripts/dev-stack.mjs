@@ -5,7 +5,7 @@
 //   BffHost              https://localhost:5001  the BFF; open this one in the browser
 //   ng serve             http://localhost:4200   the SPA, reached through the BFF, never directly
 //
-// Sign in as commander / hero123 or operator / hero123. Ctrl+C stops everything.
+// Sign in as commander / dev-password or operator / dev-password. Ctrl+C stops everything.
 // The BFF needs a trusted HTTPS dev certificate once per machine: dotnet dev-certs https --trust
 
 import { spawn } from 'node:child_process';
@@ -126,7 +126,7 @@ try {
   await waitFor(`${API}/api/public/ping`, 'AppApi');
   await waitFor(SPA, 'ng serve');
   await waitFor(`${BFF}/bff/session`, 'BffHost');
-  console.log(`\nReady. Open ${BFF} and sign in as commander / hero123 (or operator / hero123).\n`);
+  console.log(`\nReady. Open ${BFF} and sign in as commander / dev-password (or operator / dev-password).\n`);
 } catch (err) {
   // Without this, a startup timeout exits Node and leaves dotnet and ng holding the ports.
   console.error(`\n${err.message}. Stopping everything.`);

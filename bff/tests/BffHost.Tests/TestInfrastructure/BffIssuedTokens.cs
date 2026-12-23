@@ -15,7 +15,7 @@ public sealed class BffIssuedTokens(DownstreamEchoServer downstream, DevIdpTestF
     {
         using var bff = CreateBff();
         using var client = bff.CreateHttpsClient();
-        return await ForwardedBearerAsync(client, await LoginThroughDevIdpAsync(idp, client, username, "hero123"));
+        return await ForwardedBearerAsync(client, await LoginThroughDevIdpAsync(idp, client, username, "dev-password"));
     }
 
     /// <summary>The token a guest's call carries: the BFF's client-credentials token.</summary>

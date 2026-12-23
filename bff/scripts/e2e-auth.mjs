@@ -357,8 +357,8 @@ try {
   assert(authCookie.sameSite === 'Strict', `Auth cookie must be SameSite=Strict, got ${authCookie.sameSite}`);
   assert(!cookies.some((c) => c.name.startsWith('__Host-Http-bff_tx_')), 'Per-transaction cookie must be cleared after callback');
 
-  await page.getByText('Hero Commander').waitFor({ timeout: 10_000 });
-  await page.getByText('commander@heroops.local').waitFor({ timeout: 10_000 });
+  await page.getByText('Dev Commander').waitFor({ timeout: 10_000 });
+  await page.getByText('commander@jig.local').waitFor({ timeout: 10_000 });
   await assertNoBrowserTokens(page, 'authenticated-session');
 
   // The guest upgrade carried the guest's drafts into the signed-in session.
@@ -385,7 +385,7 @@ try {
 
   // Deep-link reload persists strict session
   await page.goto(`${BFF_ORIGIN}${LANDING}`, { waitUntil: 'networkidle' });
-  await page.getByText('Hero Commander').waitFor({ timeout: 10_000 });
+  await page.getByText('Dev Commander').waitFor({ timeout: 10_000 });
 
   const preLogoutViolations = await page.evaluate(() => window.__cspViolations ?? []);
   cspViolations.push(...preLogoutViolations);

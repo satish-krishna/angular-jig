@@ -6,7 +6,7 @@
   "properties": {
     "spec": {
       "type": "string",
-      "description": "Path to the spec file, relative to the workspace root (for example specs/hero.json)."
+      "description": "Path to the spec file, relative to the workspace root (for example specs/book.json)."
     },
     "kinds": {
       "type": "string",
