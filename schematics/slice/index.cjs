@@ -18,14 +18,18 @@
 
 const { SchematicsException } = require('@angular-devkit/schematics');
 const { parseSpec } = require('./spec-schema.cjs');
-const { buildContext, kebab, GENERATED_HEADER, PLACEHOLDER_MARKER } = require('./lib/naming.cjs');
+const { buildContext, kebab, GENERATED_HEADER, GENERATED_MARKER, PLACEHOLDER_MARKER } = require('./lib/naming.cjs');
 const entity = require('./lib/emit-entity.cjs');
 const { form, formTemplate, formStyles } = require('./lib/emit-form.cjs');
 const manage = require('./lib/emit-manage.cjs');
 const { addRoute, RoutesError } = require('./lib/routes.cjs');
+const dotnet = require('./lib/emit-dotnet.cjs');
+const { upsertApiRoutes } = require('./lib/app-settings.cjs');
+const { renderRegistry, findModules, withEol, ENTITIES_DIR, REGISTRY_PATH } = require('./lib/registry.cjs');
 const { formatSource } = require('./lib/format.cjs');
 
 const ROUTES_FILE = 'src/app/app.routes.ts';
+const APP_SETTINGS_FILE = 'bff/src/BffHost/appsettings.json';
 const KIND_ORDER = ['entity', 'form', 'manage'];
 
 /** What each kind imports from the others. */
@@ -47,6 +51,8 @@ function generateFiles(spec, kinds = spec.kinds) {
     files.set(ctx.paths.service, entity.service(ctx));
     files.set(ctx.paths.seed, entity.seed(ctx));
     files.set(ctx.paths.serviceSpec, entity.serviceSpec(ctx));
+    files.set(ctx.paths.dotnetModule, dotnet.dotnetModule(ctx));
+    files.set(ctx.paths.dotnetTests, dotnet.dotnetTests(ctx));
   }
   if (kinds.includes('form')) {
     files.set(ctx.paths.form, form(ctx));
@@ -152,6 +158,28 @@ function checkRefTargets(tree, spec) {
 }
 
 /**
+ * The registry source after this run: every generated module already in the tree, plus this entity's.
+ * Keeps the line endings the file already has.
+ * @param {import('@angular-devkit/schematics').Tree} tree
+ * @param {ReturnType<typeof buildContext>} ctx
+ */
+function registryWith(tree, ctx) {
+  const dir = tree.getDir(ENTITIES_DIR);
+  const folders = new Set(dir.subdirs.map(String));
+  folders.add(ctx.Plural);
+  const modules = findModules({
+    folders: [...folders],
+    list: (folder) => (folder === ctx.Plural ? [`${ctx.Entity}Module.cs`] : []).concat(dir.dir(folder).subfiles.map(String)),
+    read: (folder, name) =>
+      folder === ctx.Plural && name === `${ctx.Entity}Module.cs`
+        ? GENERATED_MARKER
+        : tree.read(`${ENTITIES_DIR}/${folder}/${name}`)?.toString('utf8'),
+  });
+  const existing = tree.read(REGISTRY_PATH)?.toString('utf8');
+  return withEol(renderRegistry(modules), existing);
+}
+
+/**
  * @param {{ spec: string, kinds?: string }} options
  * @returns {import('@angular-devkit/schematics').Rule}
  */
@@ -184,6 +212,12 @@ function slice(options) {
     }
     const ctx = buildContext(spec);
     checkDependencies(tree, ctx, kinds, specPath);
+    if (kinds.includes('entity')) {
+      const problems = dotnet.dotnetProblems(ctx);
+      if (problems.length) {
+        throw new SchematicsException(`Spec file ${specPath} cannot be stored by the .NET module:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+      }
+    }
     const files = generateFiles(spec, kinds);
 
     let routesSource = null;
@@ -204,6 +238,21 @@ function slice(options) {
       routesSource = routed.source;
     }
 
+    // The two shared files an entity touches on the server: its BFF routes and the module registry.
+    let settingsSource = null;
+    let registrySource = null;
+    if (kinds.includes('entity')) {
+      const settings = tree.read(APP_SETTINGS_FILE);
+      if (!settings) throw new SchematicsException(`Cannot add the BFF routes: ${APP_SETTINGS_FILE} does not exist.`);
+      try {
+        const upserted = upsertApiRoutes(settings.toString('utf8'), spec.plural);
+        if (upserted.changed) settingsSource = upserted.text;
+      } catch (e) {
+        throw new SchematicsException(`Cannot add the BFF routes to ${APP_SETTINGS_FILE}: ${e.message}`);
+      }
+      registrySource = registryWith(tree, ctx);
+    }
+
     const formatted = new Map();
     for (const [path, content] of files) formatted.set(path, await formatSource(path, content));
     if (routed && routed.added) routesSource = await formatSource(ROUTES_FILE, routesSource);
@@ -218,6 +267,12 @@ function slice(options) {
       if (text.replace(/\r\n/g, '\n') === content) context.logger.info(`Unchanged: ${path}`);
       else if (text.includes(PLACEHOLDER_MARKER)) tree.overwrite(path, content);
       else tree.create(path, content); // refused by the CLI unless --force, which overwrites
+    }
+    if (settingsSource !== null) tree.overwrite(APP_SETTINGS_FILE, settingsSource);
+    if (registrySource !== null) {
+      const current = tree.read(REGISTRY_PATH);
+      if (!current) tree.create(REGISTRY_PATH, registrySource);
+      else if (current.toString('utf8') !== registrySource) tree.overwrite(REGISTRY_PATH, registrySource);
     }
     if (routed && routed.added) tree.overwrite(ROUTES_FILE, routesSource);
     else if (routed) {

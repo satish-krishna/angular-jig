@@ -17,6 +17,7 @@ const OPTIONS = { singleQuote: true, printWidth: 100 };
  * @returns {Promise<string>}
  */
 async function formatSource(path, content) {
+  if (path.endsWith('.cs')) return content; // Prettier has no C# parser; the emitter writes the style itself
   const parser = path.endsWith('.html') ? 'angular' : path.endsWith('.css') ? 'css' : path.endsWith('.json') ? 'json' : 'typescript';
   // Prettier is not idempotent on every construct (an object literal it breaks onto several
   // lines stays broken on the next pass, which changes how the surrounding call chain wraps).

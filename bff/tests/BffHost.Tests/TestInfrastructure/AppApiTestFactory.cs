@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -18,6 +19,8 @@ namespace BffHost.Tests.TestInfrastructure;
 /// endpoints that exist only in tests: <c>/api/test/admin</c> (a role check) and <c>/api/test/write</c>
 /// (the user-only <see cref="AppPolicies.WriteData"/> policy), so those rules stay tested without shipping.
 /// <paramref name="modules"/> are extra entity modules, so the extension point is exercised without AppApi naming an entity.
+/// Unless <paramref name="extraConfig"/> names a connection string, the host gets its own throwaway SQLite file: a test never
+/// opens the developer's <c>App_Data/app.db</c>, which may predate the entities the build now has (EnsureCreated does not alter it).
 /// </summary>
 public sealed class AppApiTestFactory(
     DevIdpTestFactory idp,
@@ -26,12 +29,19 @@ public sealed class AppApiTestFactory(
     string environment = "Development")
     : WebApplicationFactory<AppApi::AppApiProgram>
 {
+    private readonly string _ownDatabase = Path.Combine(Path.GetTempPath(), "appapi-test-" + Guid.NewGuid().ToString("N") + ".db");
+
     public const string TestAdminPath = "/api/test/admin";
     public const string TestWritePath = "/api/test/write";
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(environment);
+        if (extraConfig?.ContainsKey("ConnectionStrings:App") != true)
+        {
+            builder.UseSetting("ConnectionStrings:App", $"Data Source={_ownDatabase}");
+        }
+
         if (extraConfig is not null)
         {
             // UseSetting, not ConfigureAppConfiguration: AppApi is a minimal-hosting app, whose configuration the latter misses.
@@ -63,6 +73,19 @@ public sealed class AppApiTestFactory(
                     .RequireRole("commander"));
             services.AddTransient<IStartupFilter, TestEndpointsStartupFilter>();
         });
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            SqliteConnection.ClearAllPools();
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+            {
+                File.Delete(_ownDatabase + suffix);
+            }
+        }
     }
 
     private sealed class TestEndpointsStartupFilter : IStartupFilter

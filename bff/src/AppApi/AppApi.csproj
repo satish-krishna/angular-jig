@@ -24,4 +24,10 @@
     <Content Update="Contracts\*.schema.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- Seed rows: Entities/<Plural>/<entity>.seed.json is written by the slice schematic from the spec's examples. A module reads its own
+       from the output directory in Development. The Web SDK already globs *.json as Content; Update (not Include) avoids a duplicate-item error. -->
+  <ItemGroup>
+    <Content Update="Entities\**\*.seed.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

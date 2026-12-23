@@ -48,6 +48,13 @@ A `ref` field imports the target entity's service. Generate the entity that is r
 - `bff/src/AppApi/Entities/<Plural>/<entity>.seed.json`: the spec's `examples` as server seed data, ids `"1"`, `"2"`, and so on, by row position. There is no browser example-data file any more.
 - `<entity>.service.spec.ts`: `HttpTestingController` tests for the list load, the 503 case, create, update and remove (with the reload), and the many-ref lookup. The fixture rows are the spec's examples, inline.
 
+The `entity` kind also writes the server side, and edits two shared files:
+
+- `bff/src/AppApi/Entities/<Plural>/<Entity>Module.cs`: an `IEntityModule` with the EF table (a private row class with a `long Key`; many-refs are a JSON column, enums are stored as strings), `GET`/`GET {id}`/`POST`/`PUT`/`DELETE` under `/api/<plural>` (reads need `ReadData`, writes need `WriteData`, POST and PUT validate the body against the contract first), the seed loader, reference checks (a write naming a record that does not exist is a 422 with `errors["/<field>"]`) and pruning (this entity registers a handler for each target it references, and a delete runs the handlers in the same `SaveChanges`). A reference to an entity with no module in the build accepts only an empty value. The module never names the target's C# type.
+- `bff/tests/BffHost.Tests/Entities/<Plural>Tests.cs`: xUnit tests against the real AppApi with DevIdp tokens: list and get for a user and for the app token, create with server defaults, update, delete, the 400 for a body that breaks the contract, the 403 for a write with the app token, the 422 for a dangling reference and the pruning of each reference.
+- `bff/src/BffHost/appsettings.json`: five `Bff:ApiRoutes` entries upserted by `RouteId` (`api-<plural>-list`, `-get`, `-create`, `-update`, `-delete`); every other key and the file's line endings stay as they were.
+- `bff/src/AppApi/Entities/EntityRegistry.g.cs`: rebuilt from the entity folders that hold a generated `*Module.cs`, so deleting a folder and regenerating drops its line.
+
 `form` writes `src/app/ui/<entity>-form/<entity>-form.ts`, `<entity>-form.html` and `<entity>-form.css`: a standalone `<Entity>Form` component built from the schema. It has one `hlm-field` block per form field, chosen by type, an `initialValue` input reseeded through a `linkedSignal` compared by value, a `save<Entity>` output and a `cancel` output. A `ref` field also gets a `<field>Options` input that the parent fills.
 
 `manage` writes, under `src/app/<plural>/`, a routed screen:
@@ -64,7 +71,6 @@ A `ref` field imports the target entity's service. Generate the entity that is r
 - Navigation. The route exists after generation; add the link to the shell yourself.
 - Dashboards, stat tiles, detail pages, tabs, wizards, settings screens, and any other bespoke screen. Build those by hand on top of the generated services, with their own ViewModels.
 - Cross-entity computed columns (for example a count of related records). Add a method to a hand-written ViewModel, or a bespoke screen.
-- The .NET endpoints those calls hit, and the BFF route entries. They are separate steps of the generator; until they exist the service's requests fail and the screen shows its error state.
 - More than three filters, clickable column sorting, avatar or custom cells, columns that show a `ref` field, and multi-select form controls.
 
 ## The spec
