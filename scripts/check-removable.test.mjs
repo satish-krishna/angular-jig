@@ -160,6 +160,14 @@ describe('findReferences', () => {
     assert.deepEqual(findReferences(root, ['book']), []);
   });
 
+  it('searches the two root documents, which a clone starts from, and skips every other markdown file', () => {
+    put('README.md', 'a book here\n');
+    put('CLAUDE.md', 'the book rule\n');
+    put('bff/CLAUDE.md', 'book\n');
+    put('notes/plan.md', 'book\n');
+    assert.deepEqual(findReferences(root, ['book']).map((h) => h.file).sort(), ['CLAUDE.md', 'README.md']);
+  });
+
   it('skips docs, specs, golden, fixtures and build output', () => {
     for (const dir of ['docs', 'specs', 'schematics/slice/golden', 'schematics/slice/fixtures', 'node_modules/x', 'bff/src/A/bin', 'dist']) {
       put(`${dir}/note.md`, 'book\n');

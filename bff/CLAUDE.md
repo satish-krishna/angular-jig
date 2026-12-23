@@ -19,12 +19,20 @@ Each of these is tested. If a change needs one of them to move, say so and stop;
 - Test first. Write the failing test, run it, watch it fail for the reason you expect, then change the code. A test written after the code proves nothing until you have broken the code once and watched the test go red.
 - Prefer a test that crosses the real seam: the BFF against DevIdp (`DevIdpTestFactory`), real tokens presented to `AppApi` (`AppApiTestFactory`), or the browser (`scripts/e2e-auth.mjs`). The hand-written fake IdP (`InProcessOidcHandler`) is for failure injection, not for proving protocol behavior.
 - `BffTestAppFactory` runs in `Production` by default and removes `appsettings.json`, so a test states every setting it depends on.
-- Sample code (the sample `ApiRoutes`, the `guest-drafts` key) must stay removable. `AppApi` itself is the permanent API, not a sample. Never make the library or `BffHost` depend on a sample.
+- Sample code (the entities in `samples.json` and `specs/`, with the `Bff:ApiRoutes`, `AppApi/Entities/*` folders, contracts and tests the generator wrote for them) must stay removable; `npm run check:removable` proves it. `AppApi` itself is the permanent API, `api-public-ping` and `api-me` are permanent routes, and the `guest-drafts` key is infrastructure. None of those is a sample. Never make the library, `BffHost`, the e2e or `dev-stack.mjs` depend on a sample.
+
+## AppApi, entities and contracts
+
+- `AppApi` serves shared team data: `ReadData` takes a user token or the guest app token, `WriteData` takes a user token only. A new endpoint declares one of them; never let the app token write.
+- Entities are generated modules registered in `Entities/EntityRegistry.g.cs` (`ng generate slice --spec specs/<entity>.json`). `Program.cs`, `AppDbContext` and the test infrastructure name no entity. Do not hand-edit a `*Module.cs` or the registry: change the spec and regenerate.
+- The C# types and the body validation come from `Contracts/<entity>.schema.json`, derived from the zod schema (`npm run contracts`). Never write a C# DTO or validator that restates a zod rule. `npm run check:contracts` fails on a contract that differs from its schema.
+- A stale gitignored `App_Data/app.db` from an older working copy has tables that no longer match the entities. Delete it.
 
 ## Done means
 
 ```bash
 dotnet test bff/BffHost.sln
+npm run check:contracts                          # contracts match their zod schemas
 node bff/scripts/check-bff-security.mjs
 npm run build && dotnet build bff/BffHost.sln -c Release
 node bff/scripts/check-csp-nonces.mjs

@@ -56,7 +56,8 @@ describe('route-to-generator, the markers', { timeout: 30000 }, () => {
   it('knows which paths the generator owns', () => {
     expect(ownerOf('src/app/hero/hero.model.ts')).toEqual({ kind: 'entity', entity: 'hero' });
     expect(ownerOf('src/app/domain/hero.schema.ts')).toEqual({ kind: 'entity', entity: 'hero' });
-    expect(ownerOf('src/app/hero/hero-example-data.ts')).toEqual({ kind: 'entity', entity: 'hero' });
+    // The generator no longer emits an example-data file (the examples became server seed data), so it is not owned.
+    expect(ownerOf('src/app/hero/hero-example-data.ts')).toBeNull();
     expect(ownerOf('src/app/ui/status-note-form/status-note-form.html')).toEqual({ kind: 'form', entity: 'status-note' });
     expect(ownerOf('src/app/heroes/heroes.view-model.ts')).toBeNull();
     expect(ownerOf('src/app/forms/zod-meta.ts')).toBeNull();
@@ -80,9 +81,14 @@ describe('route-to-generator, PreToolUse Write', { timeout: 30000 }, () => {
 
   it('denies every generator-owned entity name', () => {
     withSpec(probeSpec);
-    for (const f of ['zz-r2g-probe.schema.ts', 'zz-r2g-probe-example-data.ts']) {
+    for (const f of ['zz-r2g-probe.schema.ts']) {
       expect(run(write(join(probeDir, f))).status, f).toBe(2);
     }
+  });
+
+  it('does not deny an example-data file: the generator no longer emits one', () => {
+    withSpec(probeSpec);
+    expect(run(write(join(probeDir, 'zz-r2g-probe-example-data.ts'))).status).toBe(0);
   });
 
   it('allows hand-written services and their specs (ruling R1)', () => {

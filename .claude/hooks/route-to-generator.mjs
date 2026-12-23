@@ -2,14 +2,14 @@
 // route-to-generator. One file, two entry points, chosen by the tool in the payload:
 //
 // Write (registered PreToolUse): denies a Write that creates a generator-owned file under src/app
-// (a *.model.ts, *.schema.ts or *-example-data.ts, or anything under ui/<name>-form/), and a Write
+// (a *.model.ts or *.schema.ts, or anything under ui/<name>-form/), and a Write
 // over any file under src/ that carries the placeholder marker. The message names the spec and the
 // command. Edit is not matched: filling a generated file in place is allowed, and the other gates
 // police what goes into it. Ownership applies only to an entity that has a spec at
 // specs/<entity>.json: hand-written schemas for other features, such as a wizard's
 // <feature>.schema.ts, stay allowed. Services (*.service.ts and *.service.spec.ts) are deliberately NOT
 // generator-owned here: an app has services the generator does not make, such as a theme.service.ts,
-// while a hand-built domain still needs a model, a schema and example data, which stay denied.
+// while a hand-built domain still needs a schema, which stays denied (a *.model.ts stays denied too, though the generator no longer emits one: the example data moved to the server seed).
 //
 // Bash or PowerShell (registered PostToolUse): a shell can create any file without a Write. This
 // asks git which generator-owned TypeScript files under src/app are new or modified and reports
@@ -38,7 +38,7 @@ export function ownerOf(rel) {
   if (!rel.startsWith('src/app/')) return null;
   const form = /^src\/app\/ui\/([a-z0-9-]+)-form\//.exec(rel);
   if (form) return { kind: 'form', entity: form[1] };
-  const entity = /\/([^/]+?)(\.model\.ts|\.schema\.ts|-example-data\.ts)$/.exec(rel);
+  const entity = /\/([^/]+?)(\.model\.ts|\.schema\.ts)$/.exec(rel);
   if (entity) return { kind: 'entity', entity: entity[1] };
   return null;
 }

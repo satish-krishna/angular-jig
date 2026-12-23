@@ -1,112 +1,97 @@
-# Hero Ops Console
+# angular-jig
 
-An opinionated Tour of Heroes, reimagined as a superhero agency's mission control — and written almost entirely by Haiku subagents working under a house constitution that is mechanically enforced rather than politely documented.
+The template every new application starts from: Angular 22 on a hardened .NET 10 BFF, with sign-in, guest sessions, a real API behind the BFF and a set of house rules that are enforced mechanically instead of documented politely. Clone it, rename it, delete the samples, and you have an application that runs end to end on the first day.
 
-![Operations dashboard](docs/screenshots/dashboard.png)
+What you get in the first hour after `git clone`:
 
-## What this is for
+- **One command runs the whole stack for real**: the SPA, the BFF, a local OpenID Connect identity provider (DevIdp) and the application's own API (`AppApi`). No Docker, no faked sign-in.
+- **Every auth flow runs in the app itself**: sign-in, guest, guest-to-authenticated upgrade, sign-out, and data read and written through the BFF.
+- **A new entity is one spec file.** `ng generate slice` writes the zod schemas, the HTTP-backed Angular service, the form, the manage screen, the .NET endpoints with storage and tests, and the BFF routes. The server's types and validation are derived from the zod schema, so they cannot drift ([ADR-0006](docs/adr/0006-app-api-and-generated-contracts.md)).
+- **The samples come out cleanly.** What ships as sample code can be deleted without breaking sign-in, the gates or the build, and a gate proves it.
 
-**angular-jig is the template every new application starts from.** Clone it, rename it, delete the samples, and you have an app with the house rules enforced, a hardened BFF, sign-in, guest sessions and guest-to-authenticated upgrade already working. Every change to this repository is judged by that standard:
-
-- **One command runs the whole stack for real**: SPA, BFF, a local identity provider and a sample API, with no Docker and no faked sign-in.
-- **Every auth flow runs in the app itself**, not only in tests: sign-in, guest, upgrade, sign-out, and data fetched through the BFF.
-- **The samples come out cleanly.** Heroes, the sample API and the sample routes are examples. Removing them must not break the auth wiring, the gates or the build.
-
-The Hero Ops Console below is the sample application that proves all of that.
-
-## What this is
-
-Two things at once.
-
-**An Angular 22 application.** Seven routes, four of them full CRUD: a roster of heroes, missions with linked threats, a threat register, a recruitment form, a hero dossier on tabs, and a settings screen whose preferences actually change other screens. Signals throughout, no RxJS in a component, Signal Forms driven by zod schemas, and every visual primitive composed from a vendored copy of [spartan/ui](https://www.spartan.ng).
-
-**A test of whether house rules can be enforced instead of hoped for.** Twenty-eight lint rules encode this project's opinions about Angular. They are not advisory: they run as edit-time hooks that reject a write, they are audited by a second engine that shares no code with them, and three browser-based checks cover the defects no static rule can reach. The application was built by a fleet of Haiku subagents under those rules, one task at a time, with a review between each.
-
-| | |
-|---|---|
-| ![Roster](docs/screenshots/roster.png) | ![Hero dossier](docs/screenshots/hero-detail.png) |
-| Roster — table above `sm`, cards below | Hero dossier on `hlm-tabs` |
-| ![Missions](docs/screenshots/missions.png) | ![Threats, dark](docs/screenshots/threats-dark.png) |
-| Missions — dialog CRUD | Threats, dark theme |
-
-![Settings](docs/screenshots/settings.png)
-
-Settings is the screen that proves the others are wired together: theme, default roster sort, status filter and table density are persisted preferences, and changing one here changes what the roster renders on the next visit. Theme resolves `system` through `prefers-color-scheme`, and survives an environment that has no `matchMedia` at all — which is what jsdom gives you, and what the original crash was.
-
-## The house rules
-
-Twenty-eight rules in four planes. Each has a doc under `harness/rules/` explaining what it forbids, why, the accepted form, and — the part that matters — its known blind spots.
-
-**Sealed vocabulary** (`seal`) — use the design system, do not re-implement it.
-
-`no-raw-control` · `no-appearance-on-primitive` · `no-style-attribute` · `no-raw-icon` · `no-unknown-primitive` · `no-missing-composition-part` · `no-unportalled-overlay` · `no-class-on-forwarding-primitive`
-
-A native `<button>` where a primitive exists is rejected. So is an appearance class on a primitive: colour, typography and padding belong in the vendored component or its `variant` input, never at the call site. Overlays must carry their required title *and* their structural portal — a `hlm-dialog-content` written without `*hlmDialogPortal` compiles, renders, and then silently fails to open.
-
-**Component shape** (`shape`) — MVVM, and no leaking around it.
-
-`no-root-provided-view-model` · `no-state-outside-view-model` · `no-feature-inject-data` · `no-unprovided-view-model` · `no-presentational-inject` · `no-component-subscribe` · `no-forms-module` · `no-reactive-form` · `no-ng-model` · `no-orphan-ng-submit` · `no-restated-validator` · `no-hand-set-change-detection` · `no-explicit-standalone` · `no-legacy-icon-module` · `no-unregistered-icon`
-
-Every routed screen has a component-scoped ViewModel holding all state as signals. A feature component may not declare a `signal`, may not inject a data service, and may not `.subscribe` to anything — observables are converted at the edge with `toSignal`. Presentational components under `src/app/ui/` take inputs and outputs and inject nothing. Forms are Signal Forms over a zod schema, so a validator restated in TypeScript is a violation rather than a duplication.
-
-**Layout grammar** (`layout`) — grid for regions, flex for runs.
-
-`no-raw-palette-color` · `no-space-utility` · `no-nested-flex-grid` · plus `raw-css-literal` via stylelint
-
-Semantic tokens only: `bg-card`, never `bg-blue-500` or a hex. Spacing is `gap-*` on the container, never `space-y-*` on the children. A row of flex columns arranged to line up as a grid is rejected, because that is what a grid is for.
-
-**Framework freeloading** (`freeloader`) — use what Angular gives you.
-
-`no-legacy-control-flow` · `no-ng-class-style`
-
-Native `@if` / `@for` / `@switch`, and `class`/`style` bindings rather than `ngClass`/`ngStyle`.
-
-## How they are enforced
-
-Three layers, because each catches what the others structurally cannot.
-
-```mermaid
-flowchart LR
-  A["An edit is written"] --> B{"PostToolUse hooks<br/>28 lint rules"}
-  B -->|violation| C["Edit rejected, with the rule,<br/>the reason, and a doc pointer"]
-  C --> A
-  B -->|clean| D["Counters<br/>a second engine, no shared code"]
-  D --> E["Browser checks<br/>boot · interaction · responsive"]
-  E --> F["Contrast and wiring checks"]
-```
-
-**Edit-time hooks** reject a write and hand back the rule name, the reason, and a pointer to the rule's doc. There is no escape hatch: `noInlineConfig` disables `eslint-disable` wholesale, and a separate guard makes the enforcement configuration itself read-only, so the rules cannot be widened by whatever they are constraining.
-
-**Independent counters** re-measure the same specs with a different parser and no shared code, so agreement between the two engines means something. `npm run count`.
-
-**Checks a static rule cannot do.** `check:boot` renders every route and fails on a runtime error. `check:interaction` drives a real browser, clicks every overlay trigger, and asserts each one opens, dismisses, and logs nothing — the class of defect that compiles cleanly and fails only when a user clicks. `check:responsive` asserts no horizontal overflow at 375, 768 and 1280. `check:contrast` computes WCAG ratios over the design tokens. `check:wiring` finds a public method that no template ever calls.
-
-That last one exists because a ViewModel method defined and wired to nothing is invisible to every other instrument: the counters read zero, the tests pass, the page renders, and the button does nothing.
-
-## Running it
+## Run it
 
 ```bash
 npm install
 dotnet dev-certs https --trust     # once per machine
-node bff/scripts/dev-stack.mjs     # SPA + BFF + DevIdp + sample API; open https://localhost:5001
+node bff/scripts/dev-stack.mjs     # from the repository root
 ```
 
-Sign in as `commander` / `dev-password`, or continue as a guest. `npm start` alone serves the SPA on port 4200 without the BFF, so sign-in does not work there. The BFF, its identity provider and its checks are described in [bff/README.md](bff/README.md).
+Open `https://localhost:5001`, not port 4200: the BFF serves the SPA and owns the session. Ctrl+C stops everything. `npm start` alone serves the SPA with no BFF, so it shows a signed-out app whose data calls fail.
 
-Verification:
+DevIdp has two users, both with the password `dev-password`:
+
+| Username | Name | Role |
+| --- | --- | --- |
+| `commander` | Dev Commander | `commander` |
+| `operator` | Field Operator | `operator` |
+
+You can also continue as a guest. Guests read the shared team data; only signed-in users write it. The BFF, DevIdp, `AppApi` and their checks are described in [bff/README.md](bff/README.md).
+
+An older working copy may hold a stale, gitignored `bff/src/AppApi/App_Data/app.db` from before the data moved to `AppApi`. Delete it and the API recreates it.
+
+## Add an entity
 
 ```bash
-npm run lint             # every house rule over src
-npm test                 # unit tests
-npm run build            # production build
-npm run check:boot       # every route renders without a runtime error
-npm run check:interaction # every overlay opens, closes, and stays quiet
-npm run check:responsive # 375 / 768 / 1280
-npm run check:contrast   # WCAG AA over the design tokens
-npm run check:wiring     # no orphaned ViewModel or component members
-npm run count            # independent drift tally
-npm run test:harness     # the rules' own test suite
+# 1. write specs/<entity>.json (see schematics/slice/fixtures/ for complete specs)
+npm run validate:spec -- specs/<entity>.json
+ng generate slice --spec specs/<entity>.json
 ```
+
+That one command writes the whole vertical slice: the zod schemas and the committed JSON Schema contract, the Angular service, form and manage screen, the C# module with its seed data and xUnit tests, and the five `Bff:ApiRoutes` entries. Then add a navigation link. Run `npm run contracts` only when you edit a `*.schema.ts` by hand; the generator writes the contract itself, and `npm run check:contracts` fails if a committed contract and its schema disagree. The details are in the `slice-generator` skill (`.claude/skills/slice-generator/SKILL.md`).
+
+## Delete the samples
+
+The repository ships sample entities: the specs in `specs/` that `samples.json` names, with hand-written screens built on their generated services. `samples.json` lists everything that belongs to them besides what their specs generate. To remove them, delete what `samples.json` lists and what those specs generate, drop their routes and navigation entries, and regenerate the entity registry.
+
+`npm run check:removable` does exactly that in a scratch copy of the tree, proves that no remaining file names a sample (this README and `CLAUDE.md` included), and then runs the build, the unit tests, the lint, the BFF tests, the UI gates and the DevIdp e2e against what is left. If it passes, the samples are removable. If it fails, something permanent has started to depend on one. Your own entities are not samples and are never listed in `samples.json`.
+
+## The gates
+
+Run these before you call anything done. Each one sees what the others cannot.
+
+```bash
+npm run lint              # every house rule, the app-css gate, stylelint and check:contracts
+npm test                  # unit tests
+npm run build             # production build
+npm run check:boot        # every route renders without a runtime error (real stack, signed in and as a guest)
+npm run check:interaction # every overlay opens, closes and logs nothing (needs npm run build first)
+npm run check:responsive  # no horizontal overflow at 375, 768 and 1280
+npm run check:contrast    # WCAG AA over the design tokens
+npm run check:wiring      # no ViewModel or component member that no template uses
+npm run check:contracts   # committed JSON Schema contracts match their zod schemas
+npm run check:removable   # delete every sample in a scratch copy and run the board there
+npm run test:harness      # the rules' own tests
+npm run test:schematics   # the slice generator's tests, with its goldens
+```
+
+The BFF has its own gates: `dotnet test bff/BffHost.sln`, `node bff/scripts/check-bff-security.mjs`, `node bff/scripts/check-csp-nonces.mjs`, and the browser e2e `node bff/scripts/e2e-auth.mjs`, which also runs against Keycloak with `E2E_IDP=keycloak`. See [bff/README.md](bff/README.md).
+
+The UI gates, `check:removable` and the e2e start the real stack, so they need .NET 10 and take a few minutes each. Never run two of them at once: they share ports 5001, 5002 and 5100.
+
+## The house rules
+
+Thirty rules in four planes. Each has a doc under `harness/rules/` explaining what it forbids, why, the accepted form and its known blind spots, and `harness/rules/HOUSE-RULES.md` is the digest that `CLAUDE.md` loads.
+
+**Sealed vocabulary** (`seal`): use the design system, do not re-implement it. A native `<button>` where a primitive exists is rejected, and so is an appearance class on a primitive. Overlays must carry their required title and their structural portal; a `hlm-dialog-content` written without `*hlmDialogPortal` compiles, renders and then silently fails to open.
+
+**Component shape** (`shape`): MVVM, and no leaking around it. Every routed screen has a component-scoped ViewModel holding all state as signals. A feature component may not declare a `signal`, may not inject a data service and may not `.subscribe` to anything; observables are converted at the edge with `toSignal`. Presentational components under `src/app/ui/` take inputs and outputs and inject nothing. Forms are Signal Forms over a zod schema, so a validator restated in TypeScript is a violation rather than a duplication.
+
+**Layout grammar** (`layout`): grid for regions, flex for runs. Semantic color tokens only, `gap-*` on the container instead of `space-*` on the children, and no row of flex columns arranged to behave like a grid.
+
+**Framework freeloading** (`freeloader`): native `@if` / `@for` / `@switch`, and `class` / `style` bindings rather than `ngClass` / `ngStyle`.
+
+```mermaid
+flowchart LR
+  A["An edit is written"] --> B{"PostToolUse hooks<br/>lint rules"}
+  B -->|violation| C["Edit rejected, with the rule,<br/>the reason, and a doc pointer"]
+  C --> A
+  B -->|clean| D["Counters<br/>a second engine, no shared code"]
+  D --> E["Browser checks<br/>boot, interaction, responsive"]
+  E --> F["Contrast, wiring, contracts"]
+```
+
+**Edit-time hooks** reject a write and hand back the rule name, the reason and a pointer to the rule's doc. There is no escape hatch: `noInlineConfig` disables `eslint-disable` wholesale, and a separate guard makes the enforcement configuration itself read-only. **Independent counters** (`npm run count`) re-measure the same specs with a different parser and no shared code, so agreement between the two engines means something. **Browser checks** cover what no static rule can: a defect that compiles cleanly and fails only when a page boots or a user clicks. `check:wiring` exists because a ViewModel method wired to nothing is invisible to every other instrument: the counters read zero, the tests pass, the page renders, and the button does nothing.
 
 ## Layout
 
@@ -114,20 +99,20 @@ npm run test:harness     # the rules' own test suite
 src/app/            the application
   <feature>/          screen, its ViewModel, its template
   ui/                 presentational components: inputs and outputs only
-  <entity>/           model, zod schema, service, example data
+  <entity>/           zod schemas, HTTP service, generated by the slice schematic
 libs/ui/            vendored spartan primitives, owned and editable
 libs/bff-auth/      the SPA side of the BFF: session signals, sign-in, the HTTP interceptor
-bff/                the BFF (.NET 10 + YARP), DevIdp and the sample API; see bff/README.md
+bff/                the BFF (.NET 10 + YARP), DevIdp and AppApi; see bff/README.md
+specs/              one JSON spec per entity
+schematics/slice/   the generator, with golden outputs
+scripts/            contracts, check:removable
 harness/
-  gate/rules/         the rule implementations
-  gate/               browser and token checks
+  gate/               browser and token checks, and the rule implementations
   counter/            the independent measuring engine
   rules/              one doc per rule, including its blind spots
-  *-spec.md           the specs both engines encode
+docs/adr/           the decisions behind the BFF and the data layer
 ```
 
 ## Stack
 
-Angular 22 · TypeScript · signals and Signal Forms · zod · spartan/ui (Brain + Helm) · Tailwind 4 · lucide icons · Vitest · Playwright · ESLint with custom rules · stylelint
-
-Hero data is in-memory example data, seeded on load. Sign-in, guest sessions and sample API calls go through the BFF in `bff/` (.NET 10, ASP.NET Core, YARP, OpenIddict for the local identity provider).
+Angular 22, TypeScript, signals and Signal Forms, zod, spartan/ui (Brain and Helm), Tailwind 4, lucide icons, Vitest, Playwright, ESLint with custom rules, stylelint. Behind it: .NET 10, ASP.NET Core, YARP, OpenIddict for the local identity provider, EF Core with SQLite.

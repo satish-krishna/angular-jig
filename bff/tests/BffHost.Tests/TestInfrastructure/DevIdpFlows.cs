@@ -56,7 +56,11 @@ internal static class DevIdpFlows
         return query["ReturnUrl"].ToString();
     }
 
-    /// <summary>The access token the BFF forwards for this session, read from the downstream echo server.</summary>
+    /// <summary>
+    /// The access token the BFF forwards for this session, read from the downstream echo server. It relies on
+    /// the echo route /api/ops/profile (listed in BffTestAppFactory.SampleRoutes), which answers with the
+    /// request's Authorization header. AppApi has no such endpoint, so this only works against DownstreamEchoServer.
+    /// </summary>
     public static async Task<string> ForwardedBearerAsync(HttpClient bffClient, string sessionCookie)
     {
         using var res = await bffClient.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={sessionCookie}"]));

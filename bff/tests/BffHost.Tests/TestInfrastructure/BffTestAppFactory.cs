@@ -63,8 +63,11 @@ public sealed class CapturingLoggerProvider : ILoggerProvider
 public sealed class BffTestAppFactory : WebApplicationFactory<Program>
 {
     /// <summary>
-    /// SampleDownstreamApi's routes, mirroring BffHost appsettings.json, plus one GuestAutoCreate
-    /// write route that exists only here, because the sample API has no guest write endpoint.
+    /// The routes the BFF tests exercise. Most of them are not AppApi's: these tests run against
+    /// DownstreamEchoServer, a catch-all that answers every path by echoing the request, so a route here
+    /// only has to be listed for the BFF to forward it. /api/ops/profile is the echo route the BFF tests
+    /// read the forwarded Authorization header from. api-guest-actions is a GuestAutoCreate write route
+    /// that exists only here, because AppApi has no guest write endpoint.
     /// </summary>
     public static IReadOnlyList<TestApiRoute> SampleRoutes { get; } =
     [

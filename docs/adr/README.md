@@ -9,3 +9,4 @@ This directory records the architectural decisions behind the `.NET 10` Backend-
 | [ADR-0003](0003-ui-only-bff-access-and-exceptions.md) | UI-Only BFF Endpoint Enforcement (`Sec-Fetch-*` + `X-CSRF`) and Exceptions | Proposed |
 | [ADR-0004](0004-dual-lazy-eager-guest-sessions-and-upgrade.md) | Unified Guest and Authenticated Sessions Supporting Lazy and Eager Creation | Proposed |
 | [ADR-0005](0005-angular-jig-constitution-and-harness-compatibility.md) | Integrating BFF Auth with `angular-jig`'s Constitution and Offline Browser Gates | Proposed |
+| [ADR-0006](0006-app-api-and-generated-contracts.md) | AppApi, Shared Team Data and Server Contracts Generated from zod | Accepted |

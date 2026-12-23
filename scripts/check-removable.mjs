@@ -48,8 +48,8 @@ const SETTINGS_FILE = 'bff/src/BffHost/appsettings.json';
 const SKIP_DIRS = new Set(['node_modules', 'bin', 'obj', 'dist', '.git', '.angular']);
 // What the leftover search does not read is chosen by content type, never by directory, so executable gate and hook
 // source (where sample coupling was last found) is always read:
-//  - prose and teaching text that uses a sample as its running example: markdown, the harness's rule texts and
-//    fixtures, the skills, any *.test.* file, and the design docs, specs and the schematic's golden and fixture entities;
+//  - prose and teaching text that uses a sample as its running example: markdown (except the root README.md and
+//    CLAUDE.md, which every clone starts from and so are read like code), the harness's rule texts and fixtures, the skills, any *.test.* file, and the design docs, specs and the schematic's golden and fixture entities;
 //  - files generated from that prose, listed one by one so a new one is a decision.
 const SKIP_PREFIXES = [
   'docs/',
@@ -63,11 +63,10 @@ const SKIP_PREFIXES = [
 ];
 const SKIP_FILES = new Set([
   'harness/gate/pinned-shape-guidance.mjs', // generated from harness/rules/*.md
-  'README.md', // Task 11 rewrites the root documents and removes these two exclusions
-  'CLAUDE.md',
 ]);
+const SEARCHED_DOCS = new Set(['README.md', 'CLAUDE.md']);
 const SKIP_PATTERNS = [/\.md$/i, /\.test\.[^/]+$/, /(^|\/)fixtures\//];
-const isSkipped = (rel) => SKIP_FILES.has(rel) || SKIP_PREFIXES.some((p) => rel.startsWith(p)) || SKIP_PATTERNS.some((re) => re.test(rel));
+const isSkipped = (rel) => !SEARCHED_DOCS.has(rel) && (SKIP_FILES.has(rel) || SKIP_PREFIXES.some((p) => rel.startsWith(p)) || SKIP_PATTERNS.some((re) => re.test(rel)));
 const BINARY_EXT = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|dll|exe|pdb|db|sqlite3?)$/i;
 
 const posix = (p) => p.split(sep).join('/');
