@@ -6,7 +6,6 @@ import { HlmSidebarGroupAction } from './lib/hlm-sidebar-group-action';
 import { HlmSidebarGroupContent } from './lib/hlm-sidebar-group-content';
 import { HlmSidebarGroupLabel } from './lib/hlm-sidebar-group-label';
 import { HlmSidebarHeader } from './lib/hlm-sidebar-header';
-import { HlmSidebarInput } from './lib/hlm-sidebar-input';
 import { HlmSidebarInset } from './lib/hlm-sidebar-inset';
 import { HlmSidebarMenu } from './lib/hlm-sidebar-menu';
 import { HlmSidebarMenuAction } from './lib/hlm-sidebar-menu-action';
@@ -30,7 +29,6 @@ export * from './lib/hlm-sidebar-group-action';
 export * from './lib/hlm-sidebar-group-content';
 export * from './lib/hlm-sidebar-group-label';
 export * from './lib/hlm-sidebar-header';
-export * from './lib/hlm-sidebar-input';
 export * from './lib/hlm-sidebar-inset';
 export * from './lib/hlm-sidebar-menu';
 export * from './lib/hlm-sidebar-menu-action';
@@ -57,7 +55,6 @@ export const HlmSidebarImports = [
   HlmSidebarGroupContent,
   HlmSidebarGroupLabel,
   HlmSidebarHeader,
-  HlmSidebarInput,
   HlmSidebarInset,
   HlmSidebarMenu,
   HlmSidebarMenuSkeleton,
