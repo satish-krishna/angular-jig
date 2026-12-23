@@ -49,7 +49,8 @@ function checkPattern(file, content, regex, rule, reason) {
 // 1. Backend BFF library, host, and Downstream API invariants
 const csFiles = walk(BFF_SRC, '.cs');
 for (const file of csFiles) {
-  const rel = relative(ROOT, file);
+  // Forward slashes on every OS: the startsWith checks below never matched Windows paths before.
+  const rel = relative(ROOT, file).replaceAll('\\', '/');
   const content = readFileSync(file, 'utf8');
 
   checkPattern(file, content, /SameSiteMode\.(Lax|None)/, 'strict-cookies-only', 'All BFF cookies must use SameSiteMode.Strict (ADR-0002).');
@@ -68,16 +69,17 @@ for (const file of csFiles) {
   // 2. Every mapped endpoint in StrictBff.AspNetCore or BffHost must declare RequireUiXhr() or AllowProtocolException(...)
   const isBffEndpointFile =
     rel.startsWith('bff/src/StrictBff.AspNetCore/Endpoints/') ||
+    rel.startsWith('bff/src/StrictBff.AspNetCore/Proxy/') ||
     rel === 'bff/src/StrictBff.AspNetCore/StrictBffExtensions.cs' ||
     rel.startsWith('bff/src/BffHost/Endpoints/') ||
     rel === 'bff/src/BffHost/Program.cs';
 
   if (isBffEndpointFile) {
-    const mapMatches = [...content.matchAll(/app\.(MapGet|MapPost|MapPut|MapDelete|MapPatch|MapMethods|MapFallback)\s*\(/g)];
+    const mapMatches = [...content.matchAll(/app\.(Map|MapGet|MapPost|MapPut|MapDelete|MapPatch|MapMethods|MapFallback)\s*\(/g)];
     for (const match of mapMatches) {
       const start = match.index;
       const rest = content.slice(start);
-      const nextMapIdx = rest.slice(1).search(/\n\s*app\.(MapGet|MapPost|MapPut|MapDelete|MapPatch|MapMethods|MapFallback)\s*\(/);
+      const nextMapIdx = rest.slice(1).search(/\n\s*app\.(Map|MapGet|MapPost|MapPut|MapDelete|MapPatch|MapMethods|MapFallback)\s*\(/);
       const statementSlice = nextMapIdx === -1 ? rest : rest.slice(0, nextMapIdx + 1);
       if (!/\.RequireUiXhr\s*\(|\.AllowProtocolException\s*\(/.test(statementSlice)) {
         const lineNum = content.slice(0, start).split('\n').length;

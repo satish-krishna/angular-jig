@@ -164,9 +164,25 @@ public sealed class RouteAllowlistTests : IAsyncLifetime
             spaDevServerUrl: devProxy ? _spaDevServer.BaseUrl : null,
             apiRoutes: routes);
 
-    private InvalidOperationException AssertStartupFails(IReadOnlyList<TestApiRoute> routes)
+    [Theory]
+    [InlineData(int.MaxValue)]
+    [InlineData(int.MaxValue - 1)]
+    public void RouteOrderAtOrAfterTheRefusal_IsAStartupError(int order)
     {
-        using var factory = new BffTestAppFactory(_downstream.BaseUrl, apiRoutes: routes);
+        // Such a route would lose to the route_not_listed refusal and never be reached.
+        var error = AssertStartupFails(
+            [new TestApiRoute("api-late", "/api/ops/profile", ["GET"], "AuthenticatedOnly")],
+            new Dictionary<string, string?> { ["Bff:ApiRoutes:0:Order"] = order.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+
+        Assert.Contains("api-late", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Order", error.Message, StringComparison.Ordinal);
+    }
+
+    private InvalidOperationException AssertStartupFails(
+        IReadOnlyList<TestApiRoute> routes,
+        IReadOnlyDictionary<string, string?>? extraConfig = null)
+    {
+        using var factory = new BffTestAppFactory(_downstream.BaseUrl, apiRoutes: routes, extraConfig: extraConfig);
         return Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient());
     }
 

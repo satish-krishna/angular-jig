@@ -228,7 +228,9 @@ public static class StrictBffExtensions
     {
         services.AddDataProtection();
         services.TryAddSingleton(TimeProvider.System);
-        services.AddHttpClient(OidcClientService.BackchannelHttpClientName);
+        services.AddHttpClient(OidcClientService.BackchannelHttpClientName)
+            .ConfigureHttpClient((sp, client) =>
+                client.Timeout = sp.GetRequiredService<IOptions<BffOptions>>().Value.Oidc.BackchannelTimeout);
 
         services.TryAddSingleton<ISessionStore, InMemorySessionStore>();
         services.TryAddSingleton<IAuthTransactionStore, InMemoryAuthTransactionStore>();

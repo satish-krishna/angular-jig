@@ -28,6 +28,9 @@ public sealed class DevIdpClient
     public string ClientSecret { get; set; } = string.Empty;
     public List<string> RedirectUris { get; set; } = [];
     public List<string> PostLogoutRedirectUris { get; set; } = [];
+
+    /// <summary>Roles placed in this client's client-credentials tokens, like roles granted to a Keycloak service account.</summary>
+    public List<string> ServiceAccountRoles { get; set; } = [];
 }
 
 public sealed class DevIdpUser

@@ -206,6 +206,32 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task SampleApi_RefusesTheAppToken_EvenWhenTheIdpGrantsItTheCommanderRole()
+    {
+        // IdPs can assign roles to a service account; the user-only check must not lean on the role.
+        using var idp = new DevIdpTestFactory(extraConfig: new Dictionary<string, string?>
+        {
+            ["DevIdp:Clients:0:ServiceAccountRoles:0"] = "commander",
+        });
+        using var browser = idp.CreateBrowserClient();
+        using var tokenRes = await browser.PostAsync("connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = InProcessOidcHandler.ClientId,
+            ["client_secret"] = InProcessOidcHandler.ClientSecret,
+        }));
+        Assert.True(tokenRes.StatusCode == HttpStatusCode.OK, await tokenRes.Content.ReadAsStringAsync());
+        var appToken = (await tokenRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("access_token").GetString()!;
+        Assert.Contains(ReadJwt(appToken).Claims, c => c.Type == "roles" && c.Value == "commander");
+
+        using var api = new SampleApiTestFactory(idp);
+        using var apiClient = api.CreateClient();
+        using var secrets = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/admin/secrets", appToken));
+
+        Assert.Equal(HttpStatusCode.Forbidden, secrets.StatusCode);
+    }
+
     private static async Task<string> ForwardedBearerAsync(HttpClient bffClient, string sessionCookie)
     {
         using var res = await bffClient.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={sessionCookie}"]));

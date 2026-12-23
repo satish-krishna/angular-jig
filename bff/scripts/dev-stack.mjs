@@ -9,6 +9,7 @@
 // The BFF needs a trusted HTTPS dev certificate once per machine: dotnet dev-certs https --trust
 
 import { spawn, spawnSync } from 'node:child_process';
+import { get as httpsGet } from 'node:https';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,7 +22,11 @@ const SPA = 'http://localhost:4200';
 const procs = [];
 
 function start(name, command, args, options) {
-  const proc = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32', ...options });
+  const proc = spawn(command, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    shell: process.platform === 'win32',
+    ...options,
+  });
   const prefix = `[${name}]`.padEnd(8);
   const relay = (stream) => (chunk) => {
     for (const line of chunk.toString('utf8').split(/\r?\n/)) {
@@ -38,11 +43,28 @@ function start(name, command, args, options) {
   return proc;
 }
 
+// The BFF uses the ASP.NET Core dev certificate, which Node does not trust; this probe only asks
+// whether the port answers, so it skips certificate validation for that one request.
+function httpsOk(url) {
+  return new Promise((resolve) => {
+    const req = httpsGet(url, { rejectUnauthorized: false }, (res) => {
+      res.resume();
+      resolve(res.statusCode !== undefined && res.statusCode < 500);
+    });
+    req.on('error', () => resolve(false));
+  });
+}
+
+// A first run restores and builds every project, so allow several minutes.
 async function waitFor(url, label) {
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 600; i++) {
     try {
-      const res = await fetch(url);
-      if (res.ok) return;
+      if (url.startsWith('https:')) {
+        if (await httpsOk(url)) return;
+      } else {
+        const res = await fetch(url);
+        if (res.ok) return;
+      }
     } catch {
       // Not up yet.
     }
@@ -75,26 +97,48 @@ process.on('SIGHUP', () => stopAll(0));
 
 const devEnv = { ...process.env, ASPNETCORE_ENVIRONMENT: 'Development' };
 
-start('idp', 'dotnet', ['run', '--project', join(ROOT, 'bff', 'src', 'DevIdp'), '--', '--urls', IDP], {
-  env: { ...devEnv, DevIdp__Issuer: `${IDP}/` },
-});
-await waitFor(`${IDP}/.well-known/openid-configuration`, 'DevIdp');
+try {
+  start(
+    'idp',
+    'dotnet',
+    ['run', '--project', join(ROOT, 'bff', 'src', 'DevIdp'), '--', '--urls', IDP],
+    {
+      env: { ...devEnv, DevIdp__Issuer: `${IDP}/` },
+    },
+  );
+  await waitFor(`${IDP}/.well-known/openid-configuration`, 'DevIdp');
 
-start('api', 'dotnet', ['run', '--project', join(ROOT, 'bff', 'src', 'SampleDownstreamApi'), '--', '--urls', API], {
-  env: { ...devEnv, Auth__IdpAuthority: IDP, Auth__RequireHttpsMetadata: 'false' },
-});
+  start(
+    'api',
+    'dotnet',
+    ['run', '--project', join(ROOT, 'bff', 'src', 'SampleDownstreamApi'), '--', '--urls', API],
+    {
+      env: { ...devEnv, Auth__IdpAuthority: IDP, Auth__RequireHttpsMetadata: 'false' },
+    },
+  );
 
-start('spa', 'npx', ['ng', 'serve', '--port', '4200'], { cwd: ROOT, env: process.env });
+  start('spa', 'npx', ['ng', 'serve', '--port', '4200'], { cwd: ROOT, env: process.env });
 
-start('bff', 'dotnet', ['run', '--project', join(ROOT, 'bff', 'src', 'BffHost'), '--', '--urls', BFF], {
-  env: {
-    ...devEnv,
-    Bff__Oidc__Authority: IDP,
-    Bff__DownstreamApiBaseUrl: API,
-    Bff__SpaDevServerUrl: SPA,
-  },
-});
+  start(
+    'bff',
+    'dotnet',
+    ['run', '--project', join(ROOT, 'bff', 'src', 'BffHost'), '--', '--urls', BFF],
+    {
+      env: {
+        ...devEnv,
+        Bff__Oidc__Authority: IDP,
+        Bff__DownstreamApiBaseUrl: API,
+        Bff__SpaDevServerUrl: SPA,
+      },
+    },
+  );
 
-await waitFor(`${API}/api/public/ping`, 'SampleDownstreamApi');
-await waitFor(SPA, 'ng serve');
-console.log(`\nReady. Open ${BFF} and sign in as commander / hero123 (or operator / hero123).\n`);
+  await waitFor(`${API}/api/public/ping`, 'SampleDownstreamApi');
+  await waitFor(SPA, 'ng serve');
+  await waitFor(`${BFF}/bff/session`, 'BffHost');
+  console.log(`\nReady. Open ${BFF} and sign in as commander / hero123 (or operator / hero123).\n`);
+} catch (err) {
+  // Without this, a startup timeout exits Node and leaves dotnet and ng holding the ports.
+  console.error(`\n${err.message}. Stopping everything.`);
+  stopAll(1);
+}

@@ -14,10 +14,12 @@ public sealed class DevIdpTestFactory : WebApplicationFactory<DevIdpMarker>
     public const string Issuer = "https://devidp.test/";
 
     private readonly string _environment;
+    private readonly IReadOnlyDictionary<string, string?> _extraConfig;
 
-    public DevIdpTestFactory(string environment = "Development")
+    public DevIdpTestFactory(string environment = "Development", IReadOnlyDictionary<string, string?>? extraConfig = null)
     {
         _environment = environment;
+        _extraConfig = extraConfig ?? new Dictionary<string, string?>();
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -30,7 +32,7 @@ public sealed class DevIdpTestFactory : WebApplicationFactory<DevIdpMarker>
             ["DevIdp:Clients:0:ClientSecret"] = InProcessOidcHandler.ClientSecret,
             ["DevIdp:Clients:0:RedirectUris:0"] = "https://app.test/bff/callback",
             ["DevIdp:Clients:0:PostLogoutRedirectUris:0"] = "https://app.test/signed-out",
-        }));
+        }.Concat(_extraConfig)));
     }
 
     public HttpMessageHandler CreateBackchannelHandler() => Server.CreateHandler();

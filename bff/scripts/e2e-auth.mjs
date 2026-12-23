@@ -124,7 +124,13 @@ if (IDP_KIND === 'devidp') {
   idpLogs = collectLogs(idpProc, 'devidp');
 }
 
-await waitForHttp(`${IDP_AUTHORITY}/.well-known/openid-configuration`, `${IDP.label} OIDC discovery`);
+try {
+  await waitForHttp(`${IDP_AUTHORITY}/.well-known/openid-configuration`, `${IDP.label} OIDC discovery`);
+} catch (err) {
+  // The main try/finally below has not started yet, so stop DevIdp here rather than leak it.
+  idpProc?.kill('SIGTERM');
+  throw err;
+}
 console.log(`${IDP.label} discovery ready at ${IDP_AUTHORITY}`);
 
 const apiProc = spawn('dotnet', [API_DLL, '--urls', API_ORIGIN], {

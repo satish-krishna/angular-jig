@@ -171,6 +171,8 @@ internal static class Program
                 var identity = new ClaimsIdentity(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, Claims.Name, Claims.Role);
                 identity.SetClaim(Claims.Subject, request.ClientId);
                 identity.SetClaim(Claims.AuthorizedParty, request.ClientId);
+                var serviceAccountRoles = options.Clients.FirstOrDefault(c => c.ClientId == request.ClientId)?.ServiceAccountRoles ?? [];
+                identity.SetClaims("roles", [.. serviceAccountRoles]);
                 identity.SetScopes(request.GetScopes());
                 identity.SetResources(options.ApiAudience);
                 identity.SetDestinations(_ => [Destinations.AccessToken]);

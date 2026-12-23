@@ -1,5 +1,7 @@
 using System.Text;
 
+using StrictBff.AspNetCore.Security;
+
 namespace StrictBff.AspNetCore.Proxy;
 
 /// <summary>
@@ -13,8 +15,8 @@ internal static partial class RouteNotListedEndpoint
 
     public static void MapRouteNotListed(this WebApplication app)
     {
-        // No access-policy metadata on purpose: /api requests default to the UiXhr guard, which
-        // therefore runs before this refusal exactly as it does before a listed route.
+        // Declared explicitly rather than inherited from the /api path default, so narrowing that
+        // default can never leave this endpoint unguarded.
         app.Map("/api/{**unlisted}", async (HttpContext context, ILoggerFactory loggerFactory) =>
             {
                 var logger = loggerFactory.CreateLogger("StrictBff.AspNetCore.RouteNotListed");
@@ -26,6 +28,7 @@ internal static partial class RouteNotListedEndpoint
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 await context.Response.WriteAsJsonAsync(new { error = "route_not_listed" });
             })
+            .RequireUiXhr()
             .WithOrder(BffApiPolicies.RouteNotListedOrder)
             .WithDisplayName("BFF unlisted API refusal");
     }

@@ -81,6 +81,12 @@ public sealed class OidcOptions
     public List<string> Scopes { get; set; } = ["openid", "profile", "email", "offline_access"];
     public List<string> AllowedJwtAlgorithms { get; set; } = ["RS256", "ES256", "PS256"];
     public bool RequireHttpsMetadata { get; set; } = true;
+
+    /// <summary>
+    /// Timeout for every call to the identity provider (discovery, token, revocation). Short, so a
+    /// hung IdP turns into a prompt 503 instead of requests waiting on it for HttpClient's 100 s default.
+    /// </summary>
+    public TimeSpan BackchannelTimeout { get; set; } = TimeSpan.FromSeconds(10);
     public bool IncludeLogoutHint { get; set; } = true;
     public TimeSpan JwksRefreshMinInterval { get; set; } = TimeSpan.FromMinutes(1);
     public List<string> BackchannelLogoutAllowedIps { get; set; } = [];

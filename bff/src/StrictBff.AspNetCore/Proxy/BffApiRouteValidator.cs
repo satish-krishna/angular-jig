@@ -40,6 +40,12 @@ public static class BffApiRouteValidator
                 throw new InvalidOperationException($"Bff:ApiRoutes contains RouteId '{route.RouteId}' more than once.");
             }
 
+            if (route.Order >= BffApiPolicies.RouteNotListedOrder)
+            {
+                throw new InvalidOperationException(
+                    $"Bff:ApiRoutes entry '{route.RouteId}' has Order {route.Order}; it must be below {BffApiPolicies.RouteNotListedOrder}, or the route_not_listed refusal would answer first and the route could never be reached.");
+            }
+
             if (!route.Path.StartsWith('/'))
             {
                 throw new InvalidOperationException($"Bff:ApiRoutes route '{route.RouteId}' Path must start with '/'.");
