@@ -87,8 +87,11 @@ That last one exists because a ViewModel method defined and wired to nothing is 
 
 ```bash
 npm install
-npm start          # http://localhost:4200
+dotnet dev-certs https --trust     # once per machine
+node bff/scripts/dev-stack.mjs     # SPA + BFF + DevIdp + sample API; open https://localhost:5001
 ```
+
+Sign in as `commander` / `hero123`, or continue as a guest. `npm start` alone serves the SPA on port 4200 without the BFF, so sign-in does not work there. The BFF, its identity provider and its checks are described in [bff/README.md](bff/README.md).
 
 Verification:
 
@@ -113,6 +116,8 @@ src/app/            the application
   ui/                 presentational components: inputs and outputs only
   <entity>/           model, zod schema, service, example data
 libs/ui/            vendored spartan primitives, owned and editable
+libs/bff-auth/      the SPA side of the BFF: session signals, sign-in, the HTTP interceptor
+bff/                the BFF (.NET 10 + YARP), DevIdp and the sample API; see bff/README.md
 harness/
   gate/rules/         the rule implementations
   gate/               browser and token checks
@@ -125,4 +130,4 @@ harness/
 
 Angular 22 · TypeScript · signals and Signal Forms · zod · spartan/ui (Brain + Helm) · Tailwind 4 · lucide icons · Vitest · Playwright · ESLint with custom rules · stylelint
 
-Data is in-memory example data, seeded on load. There is no backend.
+Hero data is in-memory example data, seeded on load. Sign-in, guest sessions and sample API calls go through the BFF in `bff/` (.NET 10, ASP.NET Core, YARP, OpenIddict for the local identity provider).
