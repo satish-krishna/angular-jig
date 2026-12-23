@@ -104,7 +104,7 @@ public sealed class ContractValidator
                     : [];
                 contracts[entity] = new Contract(JsonSchema.FromText(write.GetRawText()), required);
             }
-            catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or IOException)
+            catch (Exception e)
             {
                 throw new InvalidOperationException($"Contract file '{file}' is not a valid contract: {e.Message}", e);
             }

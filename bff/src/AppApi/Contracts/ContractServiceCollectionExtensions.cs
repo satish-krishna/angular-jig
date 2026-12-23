@@ -24,29 +24,23 @@ public static class ContractServiceCollectionExtensions
     /// </summary>
     private sealed class ContractStartupCheck : IStartupFilter
     {
-        // The key ASP.NET Core itself uses to hand the route builder to later pipeline stages; WebApplication depends on it.
-        private const string EndpointRouteBuilderKey = "__EndpointRouteBuilder";
-
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
             next(app);
 
             var validator = app.ApplicationServices.GetRequiredService<ContractValidator>();
-            if (app.Properties.TryGetValue(EndpointRouteBuilderKey, out var value) && value is IEndpointRouteBuilder routes)
+            foreach (var endpoint in app.ApplicationServices.GetRequiredService<EndpointDataSource>().Endpoints)
             {
-                foreach (var endpoint in routes.DataSources.SelectMany(d => d.Endpoints))
+                var meta = endpoint.Metadata.GetMetadata<ValidatedBodyMetadata>();
+                if (meta is null || validator.Entities.Contains(meta.Entity))
                 {
-                    var meta = endpoint.Metadata.GetMetadata<ValidatedBodyMetadata>();
-                    if (meta is null || validator.Entities.Contains(meta.Entity))
-                    {
-                        continue;
-                    }
-
-                    var methods = endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
-                    var route = $"{(methods is null ? "*" : string.Join(",", methods))} {(endpoint as RouteEndpoint)?.RoutePattern.RawText ?? endpoint.DisplayName}";
-                    throw new InvalidOperationException(
-                        $"Route '{route}' validates its body against entity '{meta.Entity}', but no contract for it was loaded from '{validator.Directory}'. Known: {string.Join(", ", validator.Entities)}.");
+                    continue;
                 }
+
+                var methods = endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
+                var route = $"{(methods is null ? "*" : string.Join(",", methods))} {(endpoint as RouteEndpoint)?.RoutePattern.RawText ?? endpoint.DisplayName}";
+                throw new InvalidOperationException(
+                    $"Route '{route}' validates its body against entity '{meta.Entity}', but no contract for it was loaded from '{validator.Directory}'. Known: {string.Join(", ", validator.Entities)}.");
             }
         };
     }

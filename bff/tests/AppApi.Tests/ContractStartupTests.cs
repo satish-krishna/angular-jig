@@ -34,6 +34,21 @@ public sealed class ContractStartupTests : IDisposable
         Assert.Contains("broken.schema.json", e.Message);
     }
 
+    [Theory]
+    [InlineData("""{ "entity": "Odd", "write": { "type": 42 } }""")]
+    [InlineData("""{ "entity": "Odd" }""")]
+    [InlineData("""{ "plural": "odds", "write": {} }""")]
+    [InlineData("""[]""")]
+    public async Task Well_formed_json_that_is_not_a_contract_stops_the_host_naming_the_file(string json)
+    {
+        File.WriteAllText(Path.Combine(_dir, "odd.schema.json"), json);
+        await using var app = Host(_dir);
+
+        var e = await Assert.ThrowsAnyAsync<Exception>(() => app.StartAsync());
+
+        Assert.Contains("odd.schema.json", e.Message);
+    }
+
     [Fact]
     public async Task Route_validating_an_entity_with_no_contract_stops_the_host_naming_entity_and_route()
     {
