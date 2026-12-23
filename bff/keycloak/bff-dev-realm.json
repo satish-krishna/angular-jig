@@ -13,7 +13,7 @@
       "secret": "bff-dev-secret-change-in-prod",
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
-      "serviceAccountsEnabled": false,
+      "serviceAccountsEnabled": true,
       "redirectUris": [
         "https://localhost:5001/bff/callback",
         "https://127.0.0.1:5001/bff/callback"
@@ -86,6 +86,12 @@
         }
       ],
       "realmRoles": ["operator", "offline_access"]
+    },
+    {
+      "id": "angular-jig-bff",
+      "username": "service-account-angular-jig-bff",
+      "enabled": true,
+      "serviceAccountClientId": "angular-jig-bff"
     }
   ],
   "roles": {

@@ -89,9 +89,12 @@ public sealed class GuestSessionOptions
     public TimeSpan SlidingExpiration { get; set; } = TimeSpan.FromHours(24);
     public TimeSpan AbsoluteExpiration { get; set; } = TimeSpan.FromDays(7);
     public int MaxLiveGuestSessions { get; set; } = 10_000;
-    public string GuestJwtIssuer { get; set; } = "https://angular-jig.bff.internal";
-    public string GuestJwtAudience { get; set; } = "angular-jig-downstream-api";
-    public TimeSpan GuestJwtLifetime { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Scopes requested for the BFF's client-credentials token, which every guest call carries
+    /// downstream (ADR-0004). Empty requests the client's default scopes.
+    /// </summary>
+    public List<string> DownstreamScopes { get; set; } = [];
 }
 
 public enum SessionItemWriteMode

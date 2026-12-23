@@ -59,7 +59,7 @@ for (const file of csFiles) {
   checkPattern(file, content, /ValidateIssuerSigningKey\s*=\s*false|ValidateLifetime\s*=\s*false|ValidateIssuer\s*=\s*false|ValidateAudience\s*=\s*false/, 'strict-jwt-validation', 'JWT signature, issuer, audience, and lifetime validation must remain enabled.');
   checkPattern(file, content, /(default-src|script-src|script-src-elem|script-src-attr|style-src-elem)[^;]*unsafe-inline|unsafe-eval/i, 'strict-nonced-csp', 'CSP must never allow unsafe-inline in script-src/style-src-elem/default-src or unsafe-eval anywhere (ADR-0001).');
   checkPattern(file, content, /["']id_token_hint["']/, 'no-id-token-hint-on-logout', 'Logout must never send id_token_hint through the browser (ADR-0001).');
-  checkPattern(file, content, /["']X-Bff-Guest-Id["']/, 'signed-guest-jwt-only', 'Guests must be identified downstream strictly via BFF-signed JWT, never unsigned X-Bff-Guest-Id (ADR-0004).');
+  checkPattern(file, content, /["']X-Bff-Guest-Id["']/, 'no-guest-identity-downstream', 'Guests belong to the BFF: downstream calls carry only the BFF client-credentials token and never identify the guest, so no X-Bff-Guest-Id header (ADR-0004).');
 
   if (!rel.endsWith('BffCookieService.cs')) {
     checkPattern(file, content, /Cookies\.(Append|Delete)\s*\(/, 'single-cookie-choke-point', 'All cookies must be issued/cleared exclusively through BffCookieService.');

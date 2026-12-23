@@ -223,10 +223,9 @@ public static class StrictBffExtensions
         services.TryAddSingleton<ISessionRefreshLock, KeyedSemaphoreSessionRefreshLock>();
         services.TryAddSingleton<ITokenProtector, DataProtectionTokenProtector>();
         services.TryAddSingleton<BffCookieService>();
-        services.TryAddSingleton<GuestJwtSigningKeyProvider>();
         services.TryAddSingleton<GuestCreationRateLimiter>();
         services.TryAddSingleton<OidcClientService>();
-        services.TryAddSingleton<IGuestDownstreamAuthStrategy, SignedGuestJwtAuthStrategy>();
+        services.TryAddSingleton<GuestAppTokenProvider>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IGuestUpgradeHandler, DefaultGuestUpgradeHandler>());
         services.TryAddScoped<SessionLifecycleService>();
         services.TryAddScoped<ISessionDataService, SessionDataService>();

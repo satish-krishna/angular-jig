@@ -316,11 +316,14 @@ public sealed partial class SessionLifecycleService(
                     {
                         try
                         {
+                            var upgraded = authSession;
                             foreach (var handler in upgradeHandlers)
                             {
-                                await handler.OnUpgradeAsync(guestSession, authSession, ct);
+                                upgraded = await handler.OnUpgradeAsync(guestSession, upgraded, ct);
                             }
 
+                            // Only a complete run is kept: a handler that throws leaves the new session as it was.
+                            authSession = upgraded;
                             guestUpgradeStatus = "succeeded";
                         }
                         catch (Exception ex)

@@ -425,13 +425,13 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task DownstreamProxy_EnforcesBidirectionalHygiene_StripsOutboundSetCookie_ForwardsSignedJwtOnly()
+    public async Task DownstreamProxy_EnforcesBidirectionalHygiene_StripsOutboundSetCookie_ForwardsIdpTokensOnly()
     {
         using var factory = new BffTestAppFactory(_downstream.BaseUrl, GuestSessionMode.Lazy, autoCreateOnApiWrite: true);
         using var client = factory.CreateHttpsClient();
 
-        // 1. Lazy AutoCreateOnApiWrite mints guest session, forwards signed Guest JWT (NO X-Bff-Guest-Id), strips Forwarded & outbound rogue Set-Cookie
-        using var guestWriteReq = CreateUiPost("/api/guest/notes", new { text = "guest note" });
+        // 1. Lazy AutoCreateOnApiWrite mints guest session, forwards the BFF's client-credentials token (NO X-Bff-Guest-Id), strips Forwarded & outbound rogue Set-Cookie
+        using var guestWriteReq = CreateUiPost("/api/guest/actions", new { text = "guest note" });
         guestWriteReq.Headers.TryAddWithoutValidation("Authorization", "Bearer spoofed_token");
         guestWriteReq.Headers.TryAddWithoutValidation("X-Bff-Session-Kind", "authenticated");
         guestWriteReq.Headers.TryAddWithoutValidation("X-Guest-Spoofed", "evil");
@@ -453,7 +453,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         Assert.False(echo.GetProperty("hasGuestIdHeader").GetBoolean()); // No unsigned X-Bff-Guest-Id header!
         Assert.False(echo.GetProperty("hasForwardedHeader").GetBoolean()); // Forwarded stripped!
         Assert.Equal("guest", echo.GetProperty("sessionKind").GetString());
-        Assert.StartsWith("Bearer eyJ", echo.GetProperty("authorization").GetString());
+        Assert.StartsWith("Bearer app_token_", echo.GetProperty("authorization").GetString());
 
         // 2. Guest calling AuthenticatedOnly route gets 401 JSON
         using var adminRes = await client.SendAsync(CreateUiGet("/api/admin/secrets", cookies: [$"__Host-bff_session={guestCookie}"]));
@@ -542,7 +542,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         var g1Cookie = ExtractCookieValue(g1, "__Host-bff_session");
 
         // Guest #2 performs a write -> promotes to 24h sliding window
-        using var g2Write = await client.SendAsync(CreateUiPost("/api/guest/notes", new { text = "keep me" }));
+        using var g2Write = await client.SendAsync(CreateUiPost("/api/guest/actions", new { text = "keep me" }));
         Assert.Equal(HttpStatusCode.OK, g2Write.StatusCode);
         var g2Cookie = ExtractCookieValue(g2Write, "__Host-bff_session");
 
@@ -901,7 +901,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             Assert.Equal(StatusCodes.Status400BadRequest, badPathCtx.Response.StatusCode);
         }
 
-        // 2. GuestAutoCreate on POST /api/guest/notes enforces GuestCreationRateLimiter, and per-IP login cap returns 429.
+        // 2. GuestAutoCreate on POST /api/guest/actions enforces GuestCreationRateLimiter, and per-IP login cap returns 429.
         using (var rateFactory = new BffTestAppFactory(
             _downstream.BaseUrl,
             extraConfig: new Dictionary<string, string?>
@@ -912,9 +912,9 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         {
             using var rateClient = rateFactory.CreateHttpsClient();
 
-            using var g1 = await rateClient.SendAsync(CreateUiPost("/api/guest/notes", new { text = "1" }));
-            using var g2 = await rateClient.SendAsync(CreateUiPost("/api/guest/notes", new { text = "2" }));
-            using var g3 = await rateClient.SendAsync(CreateUiPost("/api/guest/notes", new { text = "3" }));
+            using var g1 = await rateClient.SendAsync(CreateUiPost("/api/guest/actions", new { text = "1" }));
+            using var g2 = await rateClient.SendAsync(CreateUiPost("/api/guest/actions", new { text = "2" }));
+            using var g3 = await rateClient.SendAsync(CreateUiPost("/api/guest/actions", new { text = "3" }));
             Assert.Equal(HttpStatusCode.OK, g1.StatusCode);
             Assert.Equal(HttpStatusCode.OK, g2.StatusCode);
             Assert.Equal(HttpStatusCode.TooManyRequests, g3.StatusCode);

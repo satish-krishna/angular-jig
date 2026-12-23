@@ -28,7 +28,7 @@ flowchart LR
         Store[("Session Store - Hashed keys, Atomic Versioned State, Encrypted Tokens, ServerOnly & Client KV")]
     end
 
-    IdP["OIDC Identity Provider (Interactive PKCE, service accounts disabled)"]
+    IdP["OIDC Identity Provider (Interactive PKCE + client credentials for the BFF)"]
     API["Downstream APIs (Strict iss, aud, azp, sub & role checks)"]
 
     Browser <-->|"HTTPS same-origin + Strict Cookie + X-CSRF: 1"| Guard
@@ -38,7 +38,7 @@ flowchart LR
     Auth <-->|"Back-channel /token, /revoke, JWKS (client authenticated)"| IdP
     Browser -.->|"302 Interactive Login & Logout (zero tokens in URL)"| IdP
     Proxy <--> Store
-    Proxy -->|"Per-audience User JWT or BFF-Signed Guest JWT (request cookies stripped)"| API
+    Proxy -->|"User token, or the BFF's client-credentials token for guests (request cookies stripped)"| API
     API -->|"Response (Set-Cookie stripped)"| Proxy
 ```
 
@@ -98,7 +98,7 @@ Every cookie issued by the BFF uses the `__Host-` prefix with `HttpOnly; Secure;
 - **`lazy`**: A guest session is minted only on explicit user action (`POST /bff/guest`) or on a write to a `GuestAutoCreate` API route.
 - **`eager`**: Angular's startup initializer calls `POST /bff/guest` when no session exists. Because headless browsers execute startup scripts, allocation is bounded by rate limits and caps rather than relying on JavaScript execution as bot defense.
 
-Both `POST /bff/guest` and `GuestAutoCreate` proxy routes enforce the same IPv4 / IPv6 `/64` rate limiter and an $O(1)$-tracked global live-guest cap. Untouched guest sessions expire rapidly (default: 30 minutes) and extend atomically only on first write (default: 24 hours). Authenticated sessions calling `POST /bff/guest` receive `409 Conflict`. Downstream APIs always receive a short-lived **BFF-signed guest JWT** with its own issuer and audience — never a user token and never an unsigned header.
+Both `POST /bff/guest` and `GuestAutoCreate` proxy routes enforce the same IPv4 / IPv6 `/64` rate limiter and an $O(1)$-tracked global live-guest cap. Untouched guest sessions expire rapidly (default: 30 minutes) and extend atomically only on first write (default: 24 hours). Authenticated sessions calling `POST /bff/guest` receive `409 Conflict`. Guests belong to the BFF (ADR-0004): a guest's API call carries the **BFF's own client-credentials token** from the IdP, the same for every guest, so downstream APIs see one application and never learn which guest is calling. A guest's own data lives in its BFF session, and the guest upgrade handler carries it into the user's session on sign-in.
 
 ### 4. Scoped Session Key/Value Storage (Isolated Namespaces & BFF-Owned Modes)
 Sessions support storing and retrieving typed key/value metadata in two write modes so a session can be bound either to a **single named transaction** (`WriteOnce`: set once, read many, immutable thereafter — cannot be overwritten or deleted) or to **multi-transaction workflows** (`Mutable`: set, read, update, and remove many times).
@@ -155,7 +155,7 @@ Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-<random>';
 - **Inbound**: YARP strips `Cookie`, `Authorization`, `X-Bff-*`, `X-Guest-*`, and untrusted client-supplied `Forwarded` / `X-Forwarded-*` headers before attaching server-minted credentials.
 - **Outbound**: YARP strips `Set-Cookie` from every downstream response so a compromised API can never plant or overwrite BFF cookies.
 - **Unified path normalization**: The guard middleware and YARP evaluate the exact same normalized path across `/bff`, `/api`, and all configured `ApiRoutes` prefixes, rejecting encoded slashes, backslashes, dot segments, and double slashes before routing.
-- **Least-privilege downstream tokens**: Each YARP cluster receives a token scoped to that API's audience (via RFC 8693 token exchange or resource-scoped scopes) and attached only to allowlisted clusters. Downstream APIs strictly enforce `ValidateAudience = true`, `iss`, `azp` (matching the BFF client ID), presence of `sub` (rejecting `client_credentials` tokens — and the BFF OIDC client disables service accounts), plus endpoint-specific role/claim policies.
+- **Least-privilege downstream tokens**: Each YARP cluster receives a token scoped to that API's audience (via RFC 8693 token exchange or resource-scoped scopes) and attached only to allowlisted clusters. Downstream APIs strictly enforce `ValidateAudience = true`, `iss`, `azp` (matching the BFF client ID), presence of `sub`, plus endpoint-specific role/claim policies. Endpoints for signed-in users refuse the BFF's app token (recognized by `sub == azp`, per RFC 9068), and responses to it carry only data every guest may see.
 
 ---
 
@@ -182,7 +182,7 @@ flowchart TB
 
 ### 1. Backend: `StrictBff.AspNetCore` (`.NET 10` NuGet Package)
 
-A consuming ASP.NET Core host wires the complete pipeline — middleware ordering, path normalization, per-request CSP nonces (static & dev-proxy), `/bff/*` endpoints, scoped session KV storage, signed Guest JWTs, rate limits, YARP bidirectional hygiene, and SPA fallback — in **three calls**:
+A consuming ASP.NET Core host wires the complete pipeline — middleware ordering, path normalization, per-request CSP nonces (static & dev-proxy), `/bff/*` endpoints, scoped session KV storage, the guest app token, rate limits, YARP bidirectional hygiene, and SPA fallback — in **three calls**:
 
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
@@ -262,7 +262,7 @@ Server-sent streams use `fetch` with a `ReadableStream` rather than `EventSource
 
 **Token endpoint & IdP configuration**
 - The BFF is a confidential client using `private_key_jwt` (or a secret injected from Key Vault / runtime environment — never committed in base `appsettings.json`; development secrets live strictly in `appsettings.Development.json` and are rejected at startup in non-Development environments).
-- The IdP enforces PKCE `S256`, exact redirect URI matching, and disables `client_credentials` / service accounts on the BFF client.
+- The IdP enforces PKCE `S256` and exact redirect URI matching, and allows `client_credentials` on the BFF client for the guest app token (ADR-0004).
 - The BFF validates the `id_token` and, where supported by the IdP, the RFC 9207 `iss` callback parameter.
 
 **Session store & resilience**
@@ -317,7 +317,7 @@ CI enforces three automated layers so regressions cannot silently weaken the sec
 | **Session Fixation (Guest → User)** | Every login mints a new 256-bit `sessionId` and deletes the previous session record. |
 | **Guest Data Poisoning on Upgrade** | Guest cookie is re-verified against `prevGuestId`; merged guest data undergoes full server-side validation. |
 | **Misconfigured Route Policy Exposure** | Strongly typed `BffApiPolicy` enum validated at startup with an exhaustive fail-closed `switch` (`default` → `AuthenticatedOnly`). |
-| **Downstream Audience / Client-Credentials Confusion** | Per-audience downstream tokens; APIs enforce `ValidateAudience = true`, `azp`, `sub`, and role policies; BFF OIDC client disables service accounts. |
+| **Downstream Audience / Client-Credentials Confusion** | Per-audience downstream tokens; APIs enforce `ValidateAudience = true`, `azp`, `sub`, and role policies; user endpoints refuse the BFF's app token (`sub == azp`). |
 | **Concurrent Write Clobbering & Refresh Rollback** | Atomic versioned session mutations (`BffSession.Version`) plus per-session single-flight refresh locking prevent parallel requests from erasing `WriteOnce` keys or rolling back rotated refresh tokens. |
 | **Subdomain Cookie Tossing / Takeover** | `__Host-` prefix; exact-name cookie reads with duplicate rejection; `same-site` requests rejected. |
 | **Cookie Planting via Downstream API** | YARP strips `Set-Cookie` from all proxied downstream responses. |
@@ -328,7 +328,7 @@ CI enforces three automated layers so regressions cannot silently weaken the sec
 | **Shared-Cache Session Leakage** | `Cache-Control: no-store` on all dynamic endpoints; CDN bypass; never cache `Set-Cookie` responses. |
 | **Session-Store & Login-Queue Exhaustion** | Zero session writes on read-only routes; shared `/64`-aware rate limits across `POST /bff/guest` and `GuestAutoCreate`; $O(1)$ live-guest cap; 5-minute transaction TTL with per-IP and global pending-login caps; bounded dev-proxy HTML buffer. |
 | **Session Store Disclosure** | Records keyed by `SHA-256(sessionId)`; tokens encrypted with per-session `IDataProtector` purpose; key ring stored outside the session store. |
-| **Downstream Identity Spoofing** | Inbound identity headers stripped; guests represented strictly by a short-lived BFF-signed JWT with dedicated issuer and audience. |
+| **Downstream Identity Spoofing** | Inbound identity headers stripped; guests reach APIs only as the BFF itself, through its client-credentials token. |
 | **Forged or Replayed Back-Channel Logout** | Full `logout_token` verification (`typ: logout+jwt`, JWKS + alg allowlist, `events`, no `nonce`), `jti` replay cache, throttled JWKS refresh. |
 | **Zombie Sessions After IdP Logout / Compromise** | Immediate server-side session deletion, RFC 7009 refresh revocation, back-channel logout indexed independently by both `sub` and `sid`, SignalR teardown and periodic re-checks. |
 | **Host Header Poisoning & Secret Leakage** | Pinned `AllowedHosts` and `PublicOrigin`; dev secrets isolated to `appsettings.Development.json` with production startup guards; OIDC error bodies stripped from logs. |

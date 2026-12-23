@@ -53,9 +53,10 @@ internal static class BffRequests
         BffTestAppFactory factory,
         HttpClient client,
         string subject = "user-42",
-        string sid = "idp-sid-1")
+        string sid = "idp-sid-1",
+        string? sessionCookie = null)
     {
-        using var loginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
+        using var loginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard", sessionCookie));
         var authorizeUri = loginRes.Headers.Location!;
         var state = QueryHelpers.ParseQuery(authorizeUri.Query)["state"].ToString();
         var tx = ExtractTxCookie(loginRes);
@@ -64,7 +65,9 @@ internal static class BffRequests
         using var completeRes = await client.SendAsync(CreateUiPost(
             "/bff/callback/complete",
             new CallbackCompleteRequest(code, state, null, null, InProcessOidcHandler.Issuer),
-            cookies: [$"{tx.Name}={tx.Value}"]));
+            cookies: sessionCookie is null
+                ? [$"{tx.Name}={tx.Value}"]
+                : [$"{tx.Name}={tx.Value}", $"__Host-bff_session={sessionCookie}"]));
         Assert.Equal(HttpStatusCode.OK, completeRes.StatusCode);
         return ExtractCookieValue(completeRes, "__Host-bff_session");
     }

@@ -41,6 +41,22 @@ public sealed class InProcessOidcHandler : HttpMessageHandler
         JsonResponse(status, new { error });
     public int AccessTokenLifetimeSeconds { get; set; } = 300;
 
+    private int _clientCredentialsCallCount;
+
+    /// <summary>Number of client_credentials token requests the BFF has made.</summary>
+    public int ClientCredentialsCallCount => Volatile.Read(ref _clientCredentialsCallCount);
+
+    /// <summary>The form of the most recent client_credentials token request.</summary>
+    public IReadOnlyDictionary<string, string>? LastClientCredentialsForm { get; private set; }
+
+    /// <summary>Delay before answering a client_credentials request, to widen race windows.</summary>
+    public TimeSpan ClientCredentialsDelay { get; set; } = TimeSpan.Zero;
+
+    /// <summary>When set, every client_credentials request returns this response instead of a token.</summary>
+    public Func<HttpResponseMessage>? ClientCredentialsFailure { get; set; }
+
+    public int ClientCredentialsLifetimeSeconds { get; set; } = 600;
+
     public InProcessOidcHandler()
     {
         _signingKey = new RsaSecurityKey(_rsa) { KeyId = "test-idp-key-1" };
@@ -160,11 +176,28 @@ public sealed class InProcessOidcHandler : HttpMessageHandler
 
             if (grantType == "client_credentials")
             {
+                Interlocked.Increment(ref _clientCredentialsCallCount);
+                LastClientCredentialsForm = form.ToDictionary(kv => kv.Key, kv => kv.Value.ToString(), StringComparer.Ordinal);
+                if (ClientCredentialsDelay > TimeSpan.Zero)
+                {
+                    await Task.Delay(ClientCredentialsDelay, cancellationToken);
+                }
+
+                if (ClientCredentialsFailure is { } ccFailure)
+                {
+                    return ccFailure();
+                }
+
+                if (form["client_id"].ToString() != ClientId || form["client_secret"].ToString() != ClientSecret)
+                {
+                    return JsonResponse(HttpStatusCode.Unauthorized, new { error = "invalid_client" });
+                }
+
                 var seq = Interlocked.Increment(ref _tokenSequence);
                 return JsonResponse(HttpStatusCode.OK, new
                 {
-                    access_token = $"m2m_guest_token_{seq}",
-                    expires_in = 600,
+                    access_token = $"app_token_{seq}",
+                    expires_in = ClientCredentialsLifetimeSeconds,
                     token_type = "Bearer",
                 });
             }

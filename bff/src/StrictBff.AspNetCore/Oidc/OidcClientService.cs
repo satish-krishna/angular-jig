@@ -265,6 +265,69 @@ public sealed class OidcClientService
         }
     }
 
+    /// <summary>
+    /// Requests the BFF's own access token with the client_credentials grant (ADR-0004). Returns
+    /// null on any failure; the caller answers 503 and tries again on the next guest call.
+    /// invalid_client is logged as an error because it means the BFF is misconfigured.
+    /// </summary>
+    public async Task<AppToken?> RequestClientCredentialsTokenAsync(IReadOnlyCollection<string> scopes, CancellationToken ct)
+    {
+        try
+        {
+            var config = await _configurationManager.GetConfigurationAsync(ct);
+            var form = new Dictionary<string, string>
+            {
+                ["grant_type"] = "client_credentials",
+                ["client_id"] = _options.Oidc.ClientId,
+            };
+
+            if (scopes.Count > 0)
+            {
+                form["scope"] = string.Join(' ', scopes);
+            }
+
+            AddClientAuthentication(form);
+
+            using var client = _httpClientFactory.CreateClient(BackchannelHttpClientName);
+            using var response = await client.PostAsync(config.TokenEndpoint, new FormUrlEncodedContent(form), ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                var status = (int)response.StatusCode;
+                var oauthError = await ReadOAuthErrorAsync(response, ct);
+                if (string.Equals(oauthError, "invalid_client", StringComparison.Ordinal)
+                    || string.Equals(oauthError, "unauthorized_client", StringComparison.Ordinal))
+                {
+                    _logger.LogError(
+                        "The identity provider refused the BFF's client-credentials request with {OAuthError} (status {StatusCode}): check the client secret and that the client may use the client_credentials grant. Guest API calls fail until this is fixed.",
+                        oauthError,
+                        status);
+                }
+                else
+                {
+                    _logger.LogWarning(
+                        "Client-credentials token request failed with status {StatusCode} and OAuth error {OAuthError}.",
+                        status,
+                        oauthError ?? "none");
+                }
+
+                return null;
+            }
+
+            var payload = await response.Content.ReadFromJsonAsync<TokenEndpointResponse>(ct)
+                ?? throw new InvalidOperationException("Token endpoint returned an empty payload.");
+            return new AppToken(payload.AccessToken, _timeProvider.GetUtcNow().AddSeconds(Math.Max(1, payload.ExpiresIn)));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException or JsonException)
+        {
+            _logger.LogWarning(ex, "Client-credentials token request could not reach the identity provider.");
+            return null;
+        }
+    }
+
     private static async Task<string?> ReadOAuthErrorAsync(HttpResponseMessage response, CancellationToken ct)
     {
         try

@@ -127,12 +127,13 @@ public interface IJtiReplayCache
     Task<bool> TryRecordAsync(string jti, DateTimeOffset expiresAt, CancellationToken ct);
 }
 
+/// <summary>
+/// Runs when a guest signs in, before the new authenticated session is stored. Guest data lives in
+/// the guest's BFF session (ADR-0004), so this is the one place it can move to the user's account:
+/// copy it into the returned session, or send it to a downstream API with the user's token.
+/// Handlers run in registration order, each receiving the session the previous one returned.
+/// </summary>
 public interface IGuestUpgradeHandler
 {
-    Task OnUpgradeAsync(BffSession guestSession, BffSession authenticatedSession, CancellationToken ct);
-}
-
-public interface IGuestDownstreamAuthStrategy
-{
-    Task ApplyAsync(BffSession guestSession, HttpRequestMessage upstreamRequest, CancellationToken ct);
+    Task<BffSession> OnUpgradeAsync(BffSession guestSession, BffSession authenticatedSession, CancellationToken ct);
 }

@@ -166,11 +166,11 @@ internal static class Program
 
             if (request.IsClientCredentialsGrantType())
             {
-                // A machine identity for the BFF itself: no user, marked so APIs can refuse it on user-only endpoints.
+                // The BFF itself, as RFC 9068 shapes it: no user, so the subject is the client. APIs recognize
+                // the app token by sub == azp and refuse it on endpoints for signed-in users.
                 var identity = new ClaimsIdentity(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, Claims.Name, Claims.Role);
                 identity.SetClaim(Claims.Subject, request.ClientId);
                 identity.SetClaim(Claims.AuthorizedParty, request.ClientId);
-                identity.SetClaim("gty", "client-credentials");
                 identity.SetScopes(request.GetScopes());
                 identity.SetResources(options.ApiAudience);
                 identity.SetDestinations(_ => [Destinations.AccessToken]);

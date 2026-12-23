@@ -17,7 +17,7 @@ All architectural decisions backing this specification are recorded in [`docs/ad
 - [ADR-0001: Single-Origin `.NET 10` BFF with Backend-Only Token Isolation](adr/0001-bff-single-origin-token-isolation.md)
 - [ADR-0002: 100% `SameSite=Strict` `__Host-` Cookies with Per-Transaction Callback Trampoline](adr/0002-strict-cookies-and-callback-trampoline.md)
 - [ADR-0003: UI-Only BFF Endpoint Enforcement (`Sec-Fetch-*`, `X-CSRF`, Path Normalization) and Guard Matrix](adr/0003-ui-only-bff-access-and-exceptions.md)
-- [ADR-0004: Unified Guest and Authenticated Sessions with Bounded Allocation and Signed Guest JWTs](adr/0004-dual-lazy-eager-guest-sessions-and-upgrade.md)
+- [ADR-0004: Unified Guest and Authenticated Sessions with Bounded Allocation; Guests Call Downstream as the BFF](adr/0004-dual-lazy-eager-guest-sessions-and-upgrade.md)
 - [ADR-0005: Integrating BFF Auth with `angular-jig`'s Constitution and Offline Browser Gates](adr/0005-angular-jig-constitution-and-harness-compatibility.md)
 
 ## Security invariants
@@ -28,7 +28,7 @@ All architectural decisions backing this specification are recorded in [`docs/ad
 4. **Interactive PKCE + authenticated token endpoint**: Human login always uses Authorization Code + PKCE (`S256`) with confidential client authentication, asymmetric `alg` allowlist (`RS256`, `ES256`, `PS256`), and RFC 9207 `iss` validation. Every login rotates `sessionId` and deletes the previous session (guest or authenticated).
 5. **Pre-routing path normalization + UI-only guard matrix**: Encoded slashes (`%2F`), backslashes (`\`, `%5C`), dot segments (`..`), and double slashes (`//`) on `/bff/*` and `/api/*` are rejected before routing. All XHR routes enforce `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: cors|same-origin`, `Sec-Fetch-Dest: empty`, `X-CSRF: 1` (including on `GET`), and `Origin` validation (required on unsafe methods, and validated whenever present on `GET`). CORS is disabled.
 6. **Bidirectional YARP hygiene**: Inbound strips `Cookie`, `Authorization`, `X-Bff-*`, `X-Guest-*`, and client-supplied `Forwarded`/`X-Forwarded-*`. Outbound strips `Set-Cookie` from all downstream responses.
-7. **Signed Guest JWT only**: Downstream APIs authenticate guests strictly via a short-lived BFF-signed asymmetric JWT (`sub: guest_<id>`, `actor_type: guest`, dedicated `iss` and `aud`) — zero unsigned guest identity headers.
+7. **Guests call as the BFF**: A guest's API call carries the BFF's own `client_credentials` access token from the IdP. Downstream APIs see one application and never learn which guest is calling; a guest's own data lives in its BFF session. Zero guest identity headers (ADR-0004).
 8. **Zero `'unsafe-inline'` CSP via per-request nonces + transport hardening**: `BffHost` stamps a fresh 128-bit CSP nonce onto `index.html` (`<app-root ngCspNonce="...">`, `style-src 'self' 'nonce-...'`, `script-src 'self' 'nonce-...'`), emits `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`, emits `Cache-Control: no-store` on `/bff/*`, `/api/*`, the trampoline, and nonced `index.html`, and scrubs `/bff/callback` query strings from logs.
 
 ## Architecture
@@ -51,7 +51,7 @@ flowchart LR
     end
 
     IdP["OIDC Identity Provider<br/>Keycloak (dev) / In-Process OIDC (tests)"]
-    Api["SampleDownstreamApi (.NET 10)<br/>Validates User JWT & BFF Guest JWT"]
+    Api["SampleDownstreamApi (.NET 10)<br/>Validates user tokens & the BFF's app token (one IdP)"]
 
     Browser <-->|"HTTPS same-origin<br/>Strict Cookie + Sec-Fetch + X-CSRF"| Guard
     Guard --> Auth
@@ -64,7 +64,7 @@ flowchart LR
     Proxy <--> Store
     Proxy --> Refresh
     Refresh <-->|"Back-channel refresh_token"| IdP
-    Proxy -->|"User JWT or Signed Guest JWT (Cookies stripped)"| Api
+    Proxy -->|"User token, or the BFF app token for guests (Cookies stripped)"| Api
     Api -->|"Response (Set-Cookie stripped)"| Proxy
 ```
 
@@ -120,7 +120,7 @@ sequenceDiagram
 - **Guest sessions**: Untouched guest sessions start with a 30-minute idle TTL and extend to 24-hour sliding (7-day absolute) on first write (`HasWritten = true`). Global caps limit live guest sessions (`MaxLiveGuestSessions`) and pending `AuthTransaction` records (`MaxPendingAuthTransactions`, 10-minute TTL). Rate limits partition by IPv4 address or IPv6 `/64` using `ForwardedHeaders` configured with known proxies only.
 - **Downstream credentials**:
   - `Authenticated`: YARP forwards `Authorization: Bearer <user_access_token>` (never `id_token`). Downstream APIs validate the IdP JWT and filter assets strictly by verified `sub`, `tenant_id`, and `roles`.
-  - `Guest`: YARP forwards a short-lived (5-minute) BFF-signed asymmetric JWT (`sub: guest_<128-bit-random>`, `actor_type: guest`, dedicated `iss` and `aud`). No unsigned `X-Bff-Guest-Id` header is emitted.
+  - `Guest`: YARP forwards the BFF's own `client_credentials` access token, cached and shared by every guest; nothing identifying the guest is sent. If the IdP will not issue it, the call gets `503 app_token_unavailable` and the guest session is kept.
 - **Logout**: `POST /bff/logout` deletes the session, revokes `refresh_token` (RFC 7009), clears `__Host-bff_session`, and returns an end-session URL carrying `client_id`, `post_logout_redirect_uri`, and optional `logout_hint` — never `id_token_hint`.
 
 ## Per-request CSP nonces prototype (SPA hardening)

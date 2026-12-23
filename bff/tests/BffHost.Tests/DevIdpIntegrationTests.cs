@@ -62,8 +62,9 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
 
         Assert.True(res.StatusCode == HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
         var token = ReadJwt((await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("access_token").GetString()!);
+        // RFC 9068: with no user involved, the subject is the client itself. SampleDownstreamApi relies on it.
         Assert.Equal(InProcessOidcHandler.ClientId, token.Subject);
-        Assert.Equal("client-credentials", token.Claims.Single(c => c.Type == "gty").Value);
+        Assert.Equal(InProcessOidcHandler.ClientId, token.Claims.Single(c => c.Type == "azp").Value);
         Assert.Contains("angular-jig-downstream-api", token.Audiences);
     }
 
@@ -155,6 +156,69 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
 
         var error = Assert.Throws<InvalidOperationException>(() => production.CreateClient());
         Assert.Contains("Development", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SampleApi_ServesUserAndAppTokens_AndRefusesTheAppTokenOnUserEndpoints()
+    {
+        using var bff = CreateBff();
+        using var client = bff.CreateHttpsClient();
+
+        // The tokens the BFF actually forwards: a guest call carries the app token, a signed-in call the user's.
+        using var guestRes = await client.SendAsync(CreateUiPost("/bff/guest"));
+        var guest = ExtractCookieValue(guestRes, "__Host-bff_session");
+        var appToken = await ForwardedBearerAsync(client, guest);
+        var userToken = await ForwardedBearerAsync(client, await LoginThroughDevIdpAsync(client, "commander", "hero123"));
+
+        using var api = new SampleApiTestFactory(_idp);
+        using var apiClient = api.CreateClient();
+
+        using (var appSecrets = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/admin/secrets", appToken)))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, appSecrets.StatusCode);
+        }
+
+        using (var userSecrets = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/admin/secrets", userToken)))
+        {
+            Assert.Equal(HttpStatusCode.OK, userSecrets.StatusCode);
+        }
+
+        using (var appAssets = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/ops/assets", appToken)))
+        {
+            Assert.Equal(HttpStatusCode.OK, appAssets.StatusCode);
+            var body = await appAssets.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("application", body.GetProperty("actorType").GetString());
+            Assert.Equal(JsonValueKind.Null, body.GetProperty("ownerSub").ValueKind);
+            Assert.All(body.GetProperty("assets").EnumerateArray(), a => Assert.Equal("public", a.GetProperty("scope").GetString()));
+        }
+
+        using (var appProfile = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/ops/profile", appToken)))
+        {
+            var body = await appProfile.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(JsonValueKind.Null, body.GetProperty("subject").ValueKind);
+        }
+
+        using (var userAssets = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/ops/assets", userToken)))
+        {
+            var body = await userAssets.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("dev-user-commander", body.GetProperty("ownerSub").GetString());
+            Assert.All(body.GetProperty("assets").EnumerateArray(), a => Assert.Equal("private", a.GetProperty("scope").GetString()));
+        }
+    }
+
+    private static async Task<string> ForwardedBearerAsync(HttpClient bffClient, string sessionCookie)
+    {
+        using var res = await bffClient.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={sessionCookie}"]));
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var bearer = (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("authorization").GetString()!;
+        return bearer["Bearer ".Length..];
+    }
+
+    private static HttpRequestMessage Bearer(HttpMethod method, string path, string token)
+    {
+        var req = new HttpRequestMessage(method, path);
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        return req;
     }
 
     private BffTestAppFactory CreateBff() => new(

@@ -16,10 +16,10 @@ public sealed class RecordingGuestUpgradeHandler : IGuestUpgradeHandler
 {
     public ConcurrentBag<(string GuestId, string Subject)> Upgrades { get; } = [];
 
-    public Task OnUpgradeAsync(BffSession guestSession, BffSession authenticatedSession, CancellationToken ct)
+    public Task<BffSession> OnUpgradeAsync(BffSession guestSession, BffSession authenticatedSession, CancellationToken ct)
     {
         Upgrades.Add((guestSession.GuestId ?? string.Empty, authenticatedSession.User?.Subject ?? string.Empty));
-        return Task.CompletedTask;
+        return Task.FromResult(authenticatedSession);
     }
 }
 
@@ -62,13 +62,16 @@ public sealed class CapturingLoggerProvider : ILoggerProvider
 
 public sealed class BffTestAppFactory : WebApplicationFactory<Program>
 {
-    /// <summary>One explicit route per SampleDownstreamApi endpoint, mirroring BffHost appsettings.json.</summary>
+    /// <summary>
+    /// SampleDownstreamApi's routes, mirroring BffHost appsettings.json, plus one GuestAutoCreate
+    /// write route that exists only here, because the sample API has no guest write endpoint.
+    /// </summary>
     public static IReadOnlyList<TestApiRoute> SampleRoutes { get; } =
     [
         new("api-public-ping", "/api/public/ping", ["GET"], "AllowAnonymous"),
         new("api-ops-profile", "/api/ops/profile", ["GET"], "GuestOrAuthenticated"),
         new("api-ops-assets", "/api/ops/assets", ["GET"], "GuestOrAuthenticated"),
-        new("api-guest-notes", "/api/guest/notes", ["POST"], "GuestAutoCreate"),
+        new("api-guest-actions", "/api/guest/actions", ["POST"], "GuestAutoCreate"),
         new("api-admin-secrets", "/api/admin/secrets", ["GET"], "AuthenticatedOnly"),
     ];
 

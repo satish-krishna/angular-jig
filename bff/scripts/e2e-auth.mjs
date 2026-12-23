@@ -272,6 +272,31 @@ try {
   });
   assert(guestAdminStatus === 401, `Guest call to /api/admin/secrets expected 401, got ${guestAdminStatus}`);
 
+  // Guests belong to the BFF (ADR-0004): the API sees the BFF's client-credentials token and returns
+  // only what every guest may see. The guest's own data lives in its BFF session.
+  const guestAssets = await page.evaluate(async () => {
+    const res = await fetch('/api/ops/assets', { headers: { 'X-CSRF': '1' } });
+    return { status: res.status, body: await res.json() };
+  });
+  assert(
+    guestAssets.status === 200 &&
+      guestAssets.body.actorType === 'application' &&
+      guestAssets.body.ownerSub === null &&
+      guestAssets.body.assets.every((a) => a.scope === 'public'),
+    `Guest /api/ops/assets expected public data for the app token, got ${JSON.stringify(guestAssets)}`,
+  );
+
+  const guestNotes = JSON.stringify(['saved as a guest']);
+  const notesWrite = await page.evaluate(async (value) => {
+    const res = await fetch('/bff/session/items/guest-notes', {
+      method: 'PUT',
+      headers: { 'X-CSRF': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value }),
+    });
+    return res.status;
+  }, guestNotes);
+  assert(notesWrite === 201, `Guest notes write expected 201, got ${notesWrite}`);
+
   // Phase 3: Cross-site OIDC PKCE login & Guest -> Authenticated upgrade
   await page.goto(`${BFF_ORIGIN}/recruit`, { waitUntil: 'networkidle' });
   await page.waitForURL((u) => u.pathname === '/sign-in' && u.searchParams.get('returnUrl') === '/recruit');
@@ -308,13 +333,23 @@ try {
   await page.getByText('commander@heroops.local').waitFor({ timeout: 10_000 });
   await assertNoBrowserTokens(page, 'authenticated-session');
 
+  // The guest upgrade carried the guest's notes into the signed-in session.
+  const notesAfterSignIn = await page.evaluate(async () => {
+    const res = await fetch('/bff/session/items/guest-notes', { headers: { 'X-CSRF': '1' } });
+    return { status: res.status, body: res.status === 200 ? await res.json() : null };
+  });
+  assert(
+    notesAfterSignIn.status === 200 && notesAfterSignIn.body.value === guestNotes,
+    `Guest notes must survive sign-in, got ${JSON.stringify(notesAfterSignIn)}`,
+  );
+
   // Phase 4: Downstream user-claim forwarding via YARP & cookie stripping
   const assetsRes = await page.evaluate(async () => {
     const res = await fetch('/api/ops/assets', { headers: { 'X-CSRF': '1' } });
     return { status: res.status, body: await res.json() };
   });
   assert(assetsRes.status === 200, `/api/ops/assets expected 200, got ${assetsRes.status}`);
-  assert(assetsRes.body.actorType === 'authenticated', `Expected authenticated actorType, got ${JSON.stringify(assetsRes.body)}`);
+  assert(assetsRes.body.actorType === 'user', `Expected user actorType, got ${JSON.stringify(assetsRes.body)}`);
   assert(typeof assetsRes.body.ownerSub === 'string' && assetsRes.body.ownerSub.length > 0, `Missing verified ${IDP.label} sub claim`);
   assert(
     Array.isArray(assetsRes.body.assets) &&
@@ -403,7 +438,7 @@ try {
   assert(cspViolations.length === 0, `CSP violations detected during ${IDP.label} E2E flow: ${JSON.stringify(cspViolations)}`);
 
   console.log(
-    `${IDP.label} E2E auth test PASSED: anonymous -> lazy guest -> cross-site SameSite=Strict PKCE login (${assetsRes.body.ownerSub}) -> rotated session -> downstream private assets -> zero-token isolation -> zero-id_token_hint logout.`,
+    `${IDP.label} E2E auth test PASSED: anonymous -> lazy guest (app token, session notes) -> cross-site SameSite=Strict PKCE login (${assetsRes.body.ownerSub}) -> rotated session with guest notes -> downstream private assets -> zero-token isolation -> zero-id_token_hint logout.`,
   );
 } catch (err) {
   console.error(`${IDP.label} E2E auth test FAILED:`, err);

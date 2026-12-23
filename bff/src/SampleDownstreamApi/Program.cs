@@ -1,20 +1,26 @@
-using System.Collections.Concurrent;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 
+// A downstream API the BFF calls in two modes (ADR-0004):
+//   - a signed-in user's call carries that user's own access token;
+//   - a guest's call carries the BFF's client-credentials token: one application, the same for every
+//     guest. The API cannot tell guests apart, so for that token it returns only data every guest may see,
+//     and endpoints for signed-in users refuse it.
+// Both tokens come from the same IdP. The app token is recognized as RFC 9068 describes it: its subject
+// is the client itself (sub == azp). DevIdp issues it that way, and the Keycloak realm pins the service
+// account's user id to the client id so Keycloak does too.
+
 var builder = WebApplication.CreateBuilder(args);
 
-var idpAuthority = builder.Configuration["Auth:IdpAuthority"] ?? "http://localhost:8080/realms/bff-dev";
+var idpAuthority = builder.Configuration["Auth:IdpAuthority"] ?? "http://localhost:5100";
 var idpAudience = builder.Configuration["Auth:IdpAudience"] ?? "angular-jig-downstream-api";
 var allowedAzp = builder.Configuration["Auth:AllowedAzp"] ?? "angular-jig-bff";
-var guestIssuer = builder.Configuration["Auth:GuestJwtIssuer"] ?? "https://angular-jig.bff.internal";
-var guestAudience = builder.Configuration["Auth:GuestJwtAudience"] ?? "angular-jig-downstream-api";
 var requireHttps = builder.Configuration.GetValue("Auth:RequireHttpsMetadata", false);
 
 builder.Services
-    .AddAuthentication("IdpBearer")
-    .AddJwtBearer("IdpBearer", options =>
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
     {
         options.Authority = idpAuthority;
         options.Audience = idpAudience;
@@ -33,66 +39,29 @@ builder.Services
         {
             OnTokenValidated = ctx =>
             {
+                // Only the BFF may call this API, whether for a user or for itself.
                 var azp = ctx.Principal?.FindFirst("azp")?.Value;
-                if (!string.IsNullOrEmpty(allowedAzp)
-                    && !string.Equals(azp, allowedAzp, StringComparison.Ordinal))
+                if (!string.Equals(azp, allowedAzp, StringComparison.Ordinal))
                 {
-                    ctx.Fail("Access token 'azp' does not match expected BFF client.");
-                    return Task.CompletedTask;
+                    ctx.Fail("Access token 'azp' does not match the expected BFF client.");
                 }
-
-                // Reject machine-only client_credentials tokens on interactive user endpoints.
-                var grantType = ctx.Principal?.FindFirst("gty")?.Value;
-                if (string.Equals(grantType, "client-credentials", StringComparison.OrdinalIgnoreCase)
-                    || string.IsNullOrWhiteSpace(ctx.Principal?.FindFirst("sub")?.Value))
+                else if (string.IsNullOrWhiteSpace(ctx.Principal?.FindFirst("sub")?.Value))
                 {
-                    ctx.Fail("Interactive user subject required.");
+                    ctx.Fail("Access token has no subject.");
                 }
 
                 return Task.CompletedTask;
             },
         };
-    })
-    .AddJwtBearer("GuestBearer", options =>
-    {
-        options.RequireHttpsMetadata = requireHttps;
-        options.MapInboundClaims = false;
-        var guestJwksUri = builder.Configuration["Auth:GuestJwtJwksUri"];
-        if (!string.IsNullOrWhiteSpace(guestJwksUri))
-        {
-            options.MetadataAddress = guestJwksUri;
-        }
-
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidIssuer = guestIssuer,
-            ValidAudience = guestAudience,
-            ValidateIssuer = true,
-            ValidateAudience = true,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-        };
     });
 
 builder.Services.AddAuthorizationBuilder()
-    .AddPolicy("AuthenticatedUserOnly", policy =>
-    {
-        policy.AddAuthenticationSchemes("IdpBearer");
-        policy.RequireAuthenticatedUser();
-    })
-    .AddPolicy("AdminCommanderOnly", policy =>
-    {
-        policy.AddAuthenticationSchemes("IdpBearer");
-        policy.RequireAuthenticatedUser();
-        policy.RequireRole("commander");
-    })
-    .AddPolicy("GuestOrUser", policy =>
-    {
-        policy.AddAuthenticationSchemes("IdpBearer", "GuestBearer");
-        policy.RequireAuthenticatedUser();
-    });
-
-var notesStore = new ConcurrentDictionary<string, List<string>>(StringComparer.Ordinal);
+    // The app check is not redundant with the role: an IdP can grant roles to a service account.
+    .AddPolicy("CommanderOnly", policy => policy
+        .RequireAuthenticatedUser()
+        .RequireAssertion(ctx => !Caller.IsApp(ctx.User))
+        .RequireRole("commander"))
+    .AddPolicy("AppOrUser", policy => policy.RequireAuthenticatedUser());
 
 var app = builder.Build();
 
@@ -103,55 +72,70 @@ app.MapGet("/api/public/ping", () => Results.Ok(new { status = "ok", service = "
 
 app.MapGet("/api/ops/profile", (HttpContext ctx, ClaimsPrincipal user) =>
 {
-    var actorType = user.FindFirst("actor_type")?.Value ?? "authenticated";
-    var subject = user.FindFirst("sub")?.Value ?? "unknown";
+    if (Caller.IsApp(user))
+    {
+        // The app token speaks for every guest at once: nothing personal to return.
+        return Results.Ok(new
+        {
+            actorType = "application",
+            subject = (string?)null,
+            sessionKindHeader = ctx.Request.Headers["X-Bff-Session-Kind"].ToString(),
+            receivedCookieHeader = ctx.Request.Headers.ContainsKey("Cookie"),
+        });
+    }
+
     return Results.Ok(new
     {
-        actorType,
-        subject,
+        actorType = "user",
+        subject = user.FindFirst("sub")?.Value,
         sessionKindHeader = ctx.Request.Headers["X-Bff-Session-Kind"].ToString(),
         receivedCookieHeader = ctx.Request.Headers.ContainsKey("Cookie"),
     });
-}).RequireAuthorization("GuestOrUser");
-
-app.MapPost("/api/guest/notes", (ClaimsPrincipal user, NoteRequest req) =>
-{
-    var actorId = user.FindFirst("sub")?.Value ?? "unknown";
-    var list = notesStore.GetOrAdd(actorId, _ => []);
-    lock (list)
-    {
-        list.Add(req.Text);
-    }
-
-    return Results.Created("/api/guest/notes", new { actorId, count = list.Count });
-}).RequireAuthorization("GuestOrUser");
+}).RequireAuthorization("AppOrUser");
 
 app.MapGet("/api/ops/assets", (ClaimsPrincipal user) =>
 {
-    var actorType = user.FindFirst("actor_type")?.Value ?? "authenticated";
-    var ownerSub = user.FindFirst("sub")?.Value ?? "unknown";
-    var tenantId = user.FindFirst("tenant_id")?.Value;
-    var roles = user.FindAll("role").Concat(user.FindAll("roles")).Select(c => c.Value).ToArray();
-
-    // Downstream API filters assets strictly by the verified JWT subject/claims (never by client-supplied IDs).
-    var assets = actorType == "guest"
-        ? new[] { new { id = $"public-sample-{ownerSub}", owner = ownerSub, scope = "guest" } }
-        : new[]
+    if (Caller.IsApp(user))
+    {
+        // Public catalog only: whatever this returns, every guest sees.
+        return Results.Ok(new
         {
-            new { id = $"asset-{ownerSub}-01", owner = ownerSub, scope = "private" },
-            new { id = $"asset-{ownerSub}-02", owner = ownerSub, scope = "private" },
-        };
+            actorType = "application",
+            ownerSub = (string?)null,
+            assets = new[] { new { id = "public-sample-01", owner = (string?)null, scope = "public" } },
+        });
+    }
 
-    return Results.Ok(new { actorType, ownerSub, tenantId, roles, assets });
-}).RequireAuthorization("GuestOrUser");
+    // Assets are filtered strictly by the verified token subject, never by a client-supplied id.
+    var ownerSub = user.FindFirst("sub")!.Value;
+    return Results.Ok(new
+    {
+        actorType = "user",
+        ownerSub,
+        tenantId = user.FindFirst("tenant_id")?.Value,
+        roles = user.FindAll("roles").Select(c => c.Value).ToArray(),
+        assets = new[]
+        {
+            new { id = $"asset-{ownerSub}-01", owner = (string?)ownerSub, scope = "private" },
+            new { id = $"asset-{ownerSub}-02", owner = (string?)ownerSub, scope = "private" },
+        },
+    });
+}).RequireAuthorization("AppOrUser");
 
 app.MapGet("/api/admin/secrets", (ClaimsPrincipal user) => Results.Ok(new
 {
     subject = user.FindFirst("sub")?.Value,
     clearance = "omega",
-})).RequireAuthorization("AdminCommanderOnly");
+})).RequireAuthorization("CommanderOnly");
 
 app.Run();
 
-public sealed record NoteRequest(string Text);
+internal static class Caller
+{
+    /// <summary>True for the BFF's own client-credentials token: its subject is the client (RFC 9068).</summary>
+    public static bool IsApp(ClaimsPrincipal user) =>
+        user.FindFirst("sub")?.Value is { } sub
+        && string.Equals(sub, user.FindFirst("azp")?.Value, StringComparison.Ordinal);
+}
+
 public partial class SampleDownstreamApiProgram;

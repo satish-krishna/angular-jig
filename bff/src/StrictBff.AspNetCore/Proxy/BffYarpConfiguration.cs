@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using StrictBff.AspNetCore.Configuration;
+using StrictBff.AspNetCore.Oidc;
 using StrictBff.AspNetCore.Security;
 using StrictBff.AspNetCore.Sessions;
 using Microsoft.Extensions.Options;
@@ -25,7 +26,7 @@ public static class BffApiPolicies
     public const int RouteNotListedOrder = int.MaxValue - 1;
 
     internal const string UpstreamAccessTokenItemKey = "Bff.UpstreamAccessToken";
-    internal const string UpstreamGuestSessionItemKey = "Bff.UpstreamGuestSession";
+    internal const string UpstreamAppTokenItemKey = "Bff.UpstreamAppToken";
     internal const string BffEmittedSetCookiesItemKey = "Bff.EmittedSetCookies";
 }
 
@@ -62,7 +63,7 @@ public static class BffYarpConfiguration
                 builderContext.UseDefaultForwarders = false;
 
                 // Inbound hygiene: strip cookies, auth, internal BFF/guest headers, and client-supplied Forwarded headers.
-                builderContext.AddRequestTransform(async transformContext =>
+                builderContext.AddRequestTransform(transformContext =>
                 {
                     transformContext.ProxyRequest.Headers.Remove("Cookie");
                     transformContext.ProxyRequest.Headers.Authorization = null;
@@ -85,15 +86,18 @@ public static class BffYarpConfiguration
                     {
                         transformContext.ProxyRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
                         transformContext.ProxyRequest.Headers.TryAddWithoutValidation("X-Bff-Session-Kind", "authenticated");
-                        return;
+                        return ValueTask.CompletedTask;
                     }
 
-                    if (transformContext.HttpContext.Items.TryGetValue(BffApiPolicies.UpstreamGuestSessionItemKey, out var guestObj)
-                        && guestObj is BffSession guestSession)
+                    if (transformContext.HttpContext.Items.TryGetValue(BffApiPolicies.UpstreamAppTokenItemKey, out var appTokenObj)
+                        && appTokenObj is string appToken)
                     {
-                        var guestStrategy = transformContext.HttpContext.RequestServices.GetRequiredService<IGuestDownstreamAuthStrategy>();
-                        await guestStrategy.ApplyAsync(guestSession, transformContext.ProxyRequest, transformContext.CancellationToken);
+                        // Guests call as the BFF itself (ADR-0004): nothing identifying the guest goes downstream.
+                        transformContext.ProxyRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", appToken);
+                        transformContext.ProxyRequest.Headers.TryAddWithoutValidation("X-Bff-Session-Kind", "guest");
                     }
+
+                    return ValueTask.CompletedTask;
                 });
 
                 // Outbound hygiene: strip any Set-Cookie added by the downstream API while preserving BFF-emitted cookies.
@@ -414,7 +418,20 @@ public static class BffYarpConfiguration
                         session = await lifecycle.MarkGuestWrittenAsync(session, context.RequestAborted);
                     }
 
-                    context.Items[BffApiPolicies.UpstreamGuestSessionItemKey] = session;
+                    var appToken = await context.RequestServices
+                        .GetRequiredService<GuestAppTokenProvider>()
+                        .GetAccessTokenAsync(context.RequestAborted);
+                    if (appToken is null)
+                    {
+                        // The guest session is kept: the IdP refusing the BFF's own token is not the guest's fault.
+                        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                        context.Response.Headers.RetryAfter = "5";
+                        context.Response.ContentType = "application/json";
+                        await context.Response.WriteAsJsonAsync(new { error = "app_token_unavailable" });
+                        return;
+                    }
+
+                    context.Items[BffApiPolicies.UpstreamAppTokenItemKey] = appToken;
                 }
 
                 // Snapshot any Set-Cookie emitted by BffHost (e.g., lazy guest creation) before YARP copies downstream headers.
