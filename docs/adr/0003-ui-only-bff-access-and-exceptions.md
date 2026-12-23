@@ -19,8 +19,8 @@ Before routing, reject any request targeting `/bff/*` or `/api/*` whose raw targ
 
 | Route | Request type | Required checks |
 | --- | --- | --- |
-| `GET /bff/session`, `POST /bff/guest`, `POST /bff/logout`, `POST /bff/callback/complete`, `/api/*`, `/hubs/*/negotiate` | XHR / fetch | `Sec-Fetch-Site: same-origin`; `Sec-Fetch-Mode: cors` or `same-origin`; `Sec-Fetch-Dest: empty`; `X-CSRF: 1` (including on `GET`); exact `Origin` on unsafe methods, and matching `Origin` whenever `Origin` is present on `GET`. Missing Fetch Metadata fails closed (`403`). |
-| Static SPA routes | Navigation | No cookies read, no session writes; per-request CSP nonce (`style-src`/`script-src` with zero `'unsafe-inline'`) and `Cache-Control: no-store` on `index.html`. |
+| `GET /bff/session`, `POST /bff/guest`, `POST /bff/logout`, `POST /bff/callback/complete`, listed `Bff:ApiRoutes`, `/hubs/*/negotiate` | XHR / fetch | `Sec-Fetch-Site: same-origin`; `Sec-Fetch-Mode: cors` or `same-origin`; `Sec-Fetch-Dest: empty`; `X-CSRF: 1` (including on `GET`); exact `Origin` on unsafe methods, and matching `Origin` whenever `Origin` is present on `GET`. Missing Fetch Metadata fails closed (`403`). |
+| Static SPA routes | Navigation | No cookies read, no session writes; per-request CSP nonce (`script-src` and `style-src-elem` nonced, no `'unsafe-inline'` except `style-src-attr`, see ADR-0001 decision 6) and `Cache-Control: no-store` on `index.html`. |
 | `GET /bff/login` | Same-origin navigation | `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`; IPv4 / IPv6 `/64` rate limit; pending transaction cap; strict `returnUrl` validation (reject `//`, `/\`, `%5C`, raw/encoded control characters). |
 | `GET /bff/callback` | Cross-site navigation | Stateless static HTML trampoline, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, strict CSP (`default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`), query-string log scrubbing. |
 | `GET /bff/callback.js` | Script | `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: script`. |
@@ -29,6 +29,10 @@ Before routing, reject any request targeting `/bff/*` or `/api/*` whose raw targ
 | File downloads / images under `/api/*` *(follow-up)* | XHR / fetch | Fetched as a `Blob` under the XHR guard. Where navigation is unavoidable, a guarded `POST /bff/download-ticket` issues a single-use, session-bound URL with a 30-second TTL. |
 
 Server-sent streams use `fetch` with a readable stream rather than `EventSource` so they remain inside the XHR guard.
+
+### 2a. Explicit API route allowlist (RFC 10017 section 6.1)
+
+The BFF forwards only the API endpoints listed in `Bff:ApiRoutes`, each an exact path (route parameters such as `{id}` allowed) with its HTTP methods and policy. It refuses to start on an empty list, a duplicate `RouteId`, a path without a leading `/`, a catch-all (`{*...}` or `{**...}`), or a missing or unsupported method. Any other request under `/api/`, including a listed path with an unlisted method, gets `404 {"error":"route_not_listed"}` before the SPA development proxy and before the SPA fallback could answer it, and logs a warning naming the method and path (control characters replaced, length capped) and the setting to change. The refusal still runs the XHR guard, closing an earlier gap where an unmatched `/api/` request reached the SPA fallback without it.
 
 ### 3. Honest boundary for non-browser clients and XSS
 

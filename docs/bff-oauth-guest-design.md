@@ -29,7 +29,7 @@ All architectural decisions backing this specification are recorded in [`docs/ad
 5. **Pre-routing path normalization + UI-only guard matrix**: Encoded slashes (`%2F`), backslashes (`\`, `%5C`), dot segments (`..`), and double slashes (`//`) on `/bff/*` and `/api/*` are rejected before routing. All XHR routes enforce `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: cors|same-origin`, `Sec-Fetch-Dest: empty`, `X-CSRF: 1` (including on `GET`), and `Origin` validation (required on unsafe methods, and validated whenever present on `GET`). CORS is disabled.
 6. **Bidirectional YARP hygiene**: Inbound strips `Cookie`, `Authorization`, `X-Bff-*`, `X-Guest-*`, and client-supplied `Forwarded`/`X-Forwarded-*`. Outbound strips `Set-Cookie` from all downstream responses.
 7. **Guests call as the BFF**: A guest's API call carries the BFF's own `client_credentials` access token from the IdP. Downstream APIs see one application and never learn which guest is calling; a guest's own data lives in its BFF session. Zero guest identity headers (ADR-0004).
-8. **Zero `'unsafe-inline'` CSP via per-request nonces + transport hardening**: `BffHost` stamps a fresh 128-bit CSP nonce onto `index.html` (`<app-root ngCspNonce="...">`, `style-src 'self' 'nonce-...'`, `script-src 'self' 'nonce-...'`), emits `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`, emits `Cache-Control: no-store` on `/bff/*`, `/api/*`, the trampoline, and nonced `index.html`, and scrubs `/bff/callback` query strings from logs.
+8. **Nonced CSP + transport hardening**: `BffHost` stamps a fresh 128-bit CSP nonce onto `index.html` (`<app-root ngCspNonce="...">`, `script-src` and `style-src-elem` nonced, `script-src-attr 'none'`; the only inline allowance is `style-src-attr 'unsafe-inline'` for `@ng-icons/lucide` markup, ADR-0001 decision 6), emits `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`, emits `Cache-Control: no-store` on `/bff/*`, `/api/*`, the trampoline, and nonced `index.html`, and scrubs `/bff/callback` query strings from logs.
 
 ## Architecture
 
@@ -43,7 +43,7 @@ flowchart LR
     subgraph BFF["BffHost (ASP.NET Core .NET 10 + YARP, single origin)"]
         Guard["Path Norm, HSTS, Nonced CSP,<br/>Sec-Fetch, X-CSRF, Origin, /64 Rate Limits"]
         Auth["/bff/* Endpoints<br/>Session, Guest, Login, Trampoline, Logout"]
-        Proxy["/api/* YARP Reverse Proxy<br/>Strip Inbound Cookies/Forwarded & Outbound Set-Cookie"]
+        Proxy["YARP Reverse Proxy, explicit ApiRoutes allowlist<br/>Strip Inbound Cookies/Forwarded & Outbound Set-Cookie"]
         Spa["Nonced SPA Static Files (prod) /<br/>ng serve Proxy (dev)"]
         Refresh["Single-Flight Token Refresh<br/>ISessionRefreshLock + Double-Check"]
         Store[("ISessionStore<br/>SHA-256 Keys, Per-Session Encrypted Tokens")]
@@ -105,7 +105,7 @@ sequenceDiagram
 
 | Route | Request type | Required checks |
 | --- | --- | --- |
-| `GET /bff/session`, `POST /bff/guest`, `POST /bff/logout`, `POST /bff/callback/complete`, `/api/*` | XHR / fetch | `Sec-Fetch-Site: same-origin`; `Sec-Fetch-Mode: cors\|same-origin`; `Sec-Fetch-Dest: empty`; `X-CSRF: 1` (including `GET`); exact `Origin` on unsafe methods and matching `Origin` whenever present on `GET`; FailClosed on missing Fetch Metadata; duplicate cookie rejection. |
+| `GET /bff/session`, `POST /bff/guest`, `POST /bff/logout`, `POST /bff/callback/complete`, listed `ApiRoutes` (unlisted `/api/` paths: `404 route_not_listed`) | XHR / fetch | `Sec-Fetch-Site: same-origin`; `Sec-Fetch-Mode: cors\|same-origin`; `Sec-Fetch-Dest: empty`; `X-CSRF: 1` (including `GET`); exact `Origin` on unsafe methods and matching `Origin` whenever present on `GET`; FailClosed on missing Fetch Metadata; duplicate cookie rejection. |
 | Static SPA routes | Navigation | No cookies read, no session writes; per-request CSP nonce (`ngCspNonce`) and `Cache-Control: no-store` on `index.html`. |
 | `GET /bff/login` | Same-origin navigation | `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`; IPv4 / IPv6 `/64` rate limit; pending tx cap; strict `returnUrl` validation. |
 | `GET /bff/callback` | Cross-site navigation | Static HTML trampoline (zero query params written to DOM), `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, strict CSP (`default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`), query-string log scrubbing. |
@@ -130,7 +130,7 @@ When `BffHost` serves `index.html` (on `/`, `/index.html`, and SPA fallback rout
 1. `SecurityHeadersMiddleware` generates a fresh 128-bit cryptographic nonce per request (`HttpContext.Items["Bff.CspNonce"]`) and emits `Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{nonce}'; script-src-attr 'none'; style-src-elem 'self' 'nonce-{nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` — **zero `'unsafe-eval'`, zero inline scripts/event handlers, and zero un-nonced `<style>` tags**.
 2. `BffHost` serves `index.html` with `Cache-Control: no-store`, rewriting `<app-root>` to `<app-root ngCspNonce="{nonce}">` and stamping `nonce="{nonce}"` on `<script>` and `<style>` tags in `index.html`.
 3. Angular 22 reads `ngCspNonce` from `<app-root>` automatically and attaches `nonce="{nonce}"` to every runtime `<style>` tag it creates for component styles.
-4. Empirical Chromium testing (`bff/scripts/check-csp-nonces.mjs`) uncovered and resolved three real framework interactions: Angular's production `inlineCritical` emitted `onload="this.media='all'"` (fixed by setting `optimization.styles.inlineCritical: false` in `angular.json`), Zod v4 probed `new Function('')` for JIT compilation (fixed by setting `z.config({ jitless: true })` in the lazy schema files), and SpartanNG/Angular CDK set element-level CSS-variable `style` attributes (explicitly scoped to `style-src-attr 'unsafe-inline'` while keeping `style-src-elem` strictly nonced).
+4. Empirical Chromium testing (`bff/scripts/check-csp-nonces.mjs`) uncovered and resolved three real framework interactions: Angular's production `inlineCritical` emitted `onload="this.media='all'"` (fixed by setting `optimization.styles.inlineCritical: false` in `angular.json`), Zod v4 probed `new Function('')` for JIT compilation (fixed by setting `z.config({ jitless: true })` in the lazy schema files), and `@ng-icons/lucide` icon markup carries a `style` attribute, written through `innerHTML` (the reason for `style-src-attr 'unsafe-inline'`; `style-src-elem` stays strictly nonced). An earlier version of this note blamed SpartanNG and the CDK; a 2026-12-23 measurement showed they write styles through CSSOM, which CSP does not govern, and that all 268 violations under `style-src-attr 'none'` came from the Lucide string.
 
 ## Drop-in library packaging
 

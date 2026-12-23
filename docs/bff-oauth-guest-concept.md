@@ -24,7 +24,7 @@ flowchart LR
     subgraph BFF["BFF Host (StrictBff.AspNetCore on .NET 10 + YARP)"]
         Guard["UI Guard - Path Norm, Route-Metadata CSRF, Nonced CSP, Sec-Fetch, X-CSRF, Origin, Rate Limits"]
         Auth["Auth & Session KV Endpoints - /bff/*"]
-        Proxy["YARP Proxy - Typed BffApiPolicy, /api/*, /hubs/*, custom ApiRoutes"]
+        Proxy["YARP Proxy - explicit ApiRoutes allowlist (path + methods + BffApiPolicy); unlisted -> 404"]
         Store[("Session Store - Hashed keys, Atomic Versioned State, Encrypted Tokens, ServerOnly & Client KV")]
     end
 
@@ -147,7 +147,7 @@ The BFF generates a fresh 128-bit cryptographic nonce per HTML response, stamps 
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-<random>'; script-src-attr 'none'; style-src-elem 'self' 'nonce-<random>'; style-src-attr 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-- Zero `'unsafe-eval'`, zero inline scripts or event handlers, and zero un-nonced `<style>` blocks (`style-src-attr` is scoped explicitly for UI-library CSS-variable style attributes).
+- Zero `'unsafe-eval'`, zero inline scripts or event handlers, and zero un-nonced `<style>` blocks (`style-src-attr 'unsafe-inline'` is there only because `@ng-icons/lucide` icon markup carries a `style` attribute; see ADR-0001 decision 6).
 - **Dev-server parity**: When `Bff:SpaDevServerUrl` is configured in local development, YARP proxies the Angular dev server and injects the exact same per-request CSP nonces and headers into HTML responses — with a bounded HTML buffer (`MaxDevProxyHtmlBytes`, default 2 MB, returning `502` on overflow) — so teams catch CSP violations during development rather than after deployment.
 - Trusted Types (`require-trusted-types-for 'script'`) and third-party SRI verification are tracked as production hardening follow-ups.
 
@@ -236,7 +236,7 @@ Every route falls into exactly one row below; adding a new route pattern require
 
 | Route | Request Type | Required Checks |
 | --- | --- | --- |
-| `GET /bff/session`, `POST /bff/guest`, `POST /bff/logout`, `POST /bff/callback/complete`, `GET/PUT/DELETE /bff/session/items/*`, `/api/*`, custom `ApiRoutes` (e.g. `/graphql`), `/hubs/*/negotiate` | XHR / fetch | `Sec-Fetch-Site: same-origin`; `Sec-Fetch-Mode: cors` or `same-origin`; `Sec-Fetch-Dest: empty`; `X-CSRF: 1`; exact `Origin` (matching `PublicOrigin` or pinned host) on unsafe methods and whenever `Origin` is present on `GET` |
+| `GET /bff/session`, `POST /bff/guest`, `POST /bff/logout`, `POST /bff/callback/complete`, `GET/PUT/DELETE /bff/session/items/*`, listed `ApiRoutes` (e.g. `/graphql`), `/hubs/*/negotiate` | XHR / fetch | `Sec-Fetch-Site: same-origin`; `Sec-Fetch-Mode: cors` or `same-origin`; `Sec-Fetch-Dest: empty`; `X-CSRF: 1`; exact `Origin` (matching `PublicOrigin` or pinned host) on unsafe methods and whenever `Origin` is present on `GET` |
 | Static SPA routes | Navigation | No cookies read, no session writes, per-request CSP nonce stamped on HTML |
 | `GET /bff/login` | Same-origin navigation | `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`; per-IP rate limit; per-IP and global pending transaction caps |
 | `GET /bff/callback` | Cross-site navigation | Stateless static HTML trampoline, `no-store`, `no-referrer`, strict CSP, query string scrubbed from telemetry |
@@ -261,7 +261,7 @@ Server-sent streams use `fetch` with a `ReadableStream` rather than `EventSource
 ## Hardening & Operational Details
 
 **Token endpoint & IdP configuration**
-- The BFF is a confidential client using `private_key_jwt` (or a secret injected from Key Vault / runtime environment — never committed in base `appsettings.json`; development secrets live strictly in `appsettings.Development.json` and are rejected at startup in non-Development environments).
+- The BFF is a confidential client in every environment (RFC 10017 section 6.1): it will not start without `Bff:Oidc:ClientSecret`, injected from Key Vault or the runtime environment and never committed in base `appsettings.json`. The development placeholder secret and `RequireHttpsMetadata = false` are rejected at startup outside Development. `private_key_jwt` is a follow-up with one place to plug in.
 - The IdP enforces PKCE `S256` and exact redirect URI matching, and allows `client_credentials` on the BFF client for the guest app token (ADR-0004).
 - The BFF validates the `id_token` and, where supported by the IdP, the RFC 9207 `iss` callback parameter.
 
@@ -269,6 +269,8 @@ Server-sent streams use `fetch` with a `ReadableStream` rather than `EventSource
 - Session records are keyed by `SHA-256(sessionId)` — never the raw cookie value.
 - Sessions enforce both an idle timeout and an absolute lifetime (starting point: 30 minutes idle, 12 hours absolute; neither exceeds the refresh token lifetime).
 - All session mutations (sliding extension, guest-written promotion, token refresh, KV item updates) run atomically with monotonic versioning so parallel requests cannot clobber each other.
+- Only `invalid_grant` from a refresh ends a session. Any other refresh failure keeps it: the current access token is used while still valid, otherwise the call gets `503 token_refresh_unavailable` with `Retry-After`, which the SPA does not treat as a sign-out.
+- Server-side sessions are kept at every scale for immediate revocation, a deliberate deviation from RFC 10017's small-scale recommendation (ADR-0001).
 - In multi-pod production deployments (e.g., AKS), the Data Protection key ring is persisted and shared across pods (e.g., Azure Blob Storage encrypted with Key Vault) and rotated on schedule; unreadable legacy ciphertext degrades gracefully to `401 session_expired`.
 - Every interactive login mints a fresh 256-bit `sessionId` and deletes the previous session; two authenticated identities are never merged.
 

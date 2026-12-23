@@ -8,7 +8,11 @@ Drop-in `.NET 10` ASP.NET Core + YARP Backend-for-Frontend (BFF) library for sin
 - **100% `SameSite=Strict` `__Host-Http-` cookies** (`__Host-Http-bff_session` and per-transaction `__Host-Http-bff_tx_{txKey}`) with a same-origin OAuth PKCE callback trampoline and duplicate-cookie rejection.
 - **Dual Lazy & Eager Guest sessions** with bounded allocation (IPv4/IPv6 `/64` rate limits, live guest and pending transaction caps, 30-minute untouched-guest idle TTL, and the BFF's own client-credentials token downstream: guests belong to the BFF, ADR-0004).
 - **UI-only endpoint guard** (`Sec-Fetch-*`, `X-CSRF: 1` on reads and writes, `Origin` validation, pre-routing path normalization, bidirectional YARP header/cookie hygiene).
-- **Per-request CSP nonces** stamped onto SPA `index.html` (`ngCspNonce` + `<script>`/`<style>` nonces) in both static production hosting and `SpaDevServerUrl` dev proxying, with `Cache-Control: no-store` and HSTS.
+- **Per-request CSP nonces** stamped onto SPA `index.html` (`ngCspNonce` + `<script>`/`<style>` nonces) in both static production hosting and `SpaDevServerUrl` dev proxying, with `Cache-Control: no-store` and HSTS. No `'unsafe-inline'` for scripts or `<style>` elements; `style-src-attr 'unsafe-inline'` remains because `@ng-icons/lucide` icon markup carries a `style` attribute (ADR-0001 decision 6).
+- **Confidential client, always** (RFC 10017 section 6.1): startup fails without `Bff:Oidc:ClientSecret`, and outside Development also on the placeholder secret or `RequireHttpsMetadata = false`.
+- **Explicit API route allowlist**: only `Bff:ApiRoutes` entries (exact path, methods, policy) are proxied; catch-alls are refused at startup and unlisted requests get `404 route_not_listed` with a warning log.
+- **Refresh failures keep the session**: only `invalid_grant` signs the user out; an unreachable IdP means the current token while valid, then `503 token_refresh_unavailable`.
+- **Server-side sessions at every scale**, for immediate revocation: a deliberate deviation from RFC 10017's small-scale recommendation. More than one instance needs the shared stores below.
 
 ## Quick start
 
@@ -34,6 +38,26 @@ app.MapStrictBff();
 
 app.Run();
 ```
+
+## API routes
+
+Every downstream endpoint the SPA may call is listed. Nothing else under `/api/` is forwarded.
+
+```json
+"ApiRoutes": [
+  { "RouteId": "api-ops-assets", "Path": "/api/ops/assets", "Methods": ["GET"], "Policy": "GuestOrAuthenticated" },
+  { "RouteId": "api-heroes-item", "Path": "/api/heroes/{id}", "Methods": ["GET", "PUT", "DELETE"], "Policy": "AuthenticatedOnly" }
+]
+```
+
+Policies: `AllowAnonymous`, `GuestOrAuthenticated`, `GuestAutoCreate` (creates a lazy guest on a write), `AuthenticatedOnly`. Methods: `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`. Signed-in calls carry the user's access token; guest calls carry the BFF's client-credentials token (ADR-0004).
+
+| Response | Meaning |
+| --- | --- |
+| `404 route_not_listed` | Path or method not in `ApiRoutes`; the log names what to add. |
+| `401 authentication_required` / `401 session_expired` | No session for the policy, or the refresh grant is gone. |
+| `503 token_refresh_unavailable` | The IdP could not refresh and the current token has expired; the session is kept. |
+| `503 app_token_unavailable` | The IdP would not issue the BFF's guest token; the guest session is kept. |
 
 ## Session key/value scoping (`WriteOnce` vs `Mutable`)
 
