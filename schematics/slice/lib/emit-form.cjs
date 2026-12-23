@@ -90,9 +90,9 @@ function form(ctx) {
   if (hasEnum) out.push("import type { FormFieldMeta } from '../../forms/form-field-meta';");
   out.push(
     "import { formMeta } from '../../forms/zod-meta';",
-    `import { ${entity}Schema, type ${modelType} } from '../../${entityKebab}/${entityKebab}.schema';`,
+    `import { ${entity}WriteSchema, type ${modelType} } from '../../${entityKebab}/${entityKebab}.schema';`,
     '',
-    `const meta = formMeta(${entity}Schema);`,
+    `const meta = formMeta(${entity}WriteSchema);`,
   );
   for (const f of formFields.filter((x) => x.type === 'enum')) {
     out.push(`const ${constantFromCamel(f.name)}_OPTIONS: NonNullable<FormFieldMeta['options']> = meta['${f.name}'].options ?? [];`);
@@ -147,7 +147,7 @@ function form(ctx) {
     '  // The zod schema is the only validator: shape, rules, and labels all come from it.',
     `  protected readonly ${formVar} = form(`,
     '    this.model,',
-    `    (path) => validateStandardSchema(path, ${entity}Schema),`,
+    `    (path) => validateStandardSchema(path, ${entity}WriteSchema),`,
     '    {',
     '      submission: {',
     '        action: async (field) => {',

@@ -100,7 +100,7 @@ try {
   // person changed it refuses without --force; --force puts the generator's bytes back.
   const unchanged = run('npx', ['ng', 'generate', 'slice', '--spec', 'schematics/slice/fixtures/book.json']);
   record('rerun over unchanged output writes nothing', unchanged.status === 0 && !/^(CREATE|UPDATE) /m.test(unchanged.out), `exit ${unchanged.status}`);
-  const edited = join(root, 'src', 'app', 'book', 'book.model.ts');
+  const edited = join(root, 'src', 'app', 'book', 'book.schema.ts');
   const original = readFileSync(edited, 'utf8');
   writeFileSync(edited, `${original}// edited by hand${NL}`);
   const refused = run('npx', ['ng', 'generate', 'slice', '--spec', 'schematics/slice/fixtures/book.json']);
@@ -210,12 +210,12 @@ try {
   const routed = routeCheck();
   record('gate hook route-to-generator finds no headerless generator-owned file', routed.status === 0, stripAnsi(`${routed.stdout ?? ''}${routed.stderr ?? ''}`).slice(0, 600));
   // The negative control: the same check fails once one generated file loses its header.
-  const probe = join(root, 'src', 'app', 'book', 'book.model.ts');
+  const probe = join(root, 'src', 'app', 'book', 'book.schema.ts');
   const header = readFileSync(probe, 'utf8');
   writeFileSync(probe, header.split('\n').slice(1).join('\n'));
   const stripped = routeCheck();
   writeFileSync(probe, header);
-  record('gate hook route-to-generator reports a generated file without its header', stripped.status === 2 && /book\.model\.ts/.test(stripped.stderr ?? ''), `exit ${stripped.status}`);
+  record('gate hook route-to-generator reports a generated file without its header', stripped.status === 2 && /book\.schema\.ts/.test(stripped.stderr ?? ''), `exit ${stripped.status}`);
 } catch (error) {
   record('verification could not complete', false, String(error.message ?? error).split('\n').slice(0, 20).join('\n'));
 } finally {
@@ -225,8 +225,10 @@ try {
   if (createdSpecsDir) rmSync(join(root, 'specs'), { recursive: true, force: true });
   run('git', ['checkout', '--', 'src/app']);
   run('git', ['clean', '-fdq', '--', 'src/app']);
+  // The entity kind also writes each entity's contract into the BFF's Contracts folder.
+  run('git', ['clean', '-fq', '--', 'bff/src/AppApi/Contracts/*.schema.json']);
   if (!hadDist) rmSync(join(root, 'dist'), { recursive: true, force: true });
-  const left = run('git', ['status', '--porcelain', '--', 'src/app']).out.trim();
+  const left = run('git', ['status', '--porcelain', '--', 'src/app', 'bff/src/AppApi/Contracts']).out.trim();
   record('src/app restored to the committed state', left === '', left);
 }
 

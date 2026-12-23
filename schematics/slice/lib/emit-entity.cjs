@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Kind `entity`: model, zod schema, root service, example data, service spec.
+ * Kind `entity`: zod schemas (full record and write), contract JSON, root service, example data, service spec.
  * Every function returns file content as a string. Spec text reaches the output only
  * through `lit()` (JSON.stringify) or `value()`.
  */
@@ -13,96 +13,154 @@ const {
   lit,
   value,
   file,
-  tsType,
   blankValue,
   changeField,
   changedValue,
   candidateLines,
   camelFromKebab,
 } = require('./naming.cjs');
+const { contractJson } = require('../../../scripts/contract-json.cjs');
 
-/** @param {ReturnType<import('./naming.cjs').buildContext>} ctx */
-function model(ctx) {
-  const out = [];
-  const enums = ctx.fields.filter((f) => f.type === 'enum');
-  for (const f of enums) {
-    out.push(`export type ${ctx.Entity}${cap(f.name)} = ${f.options.map(lit).join(' | ')};`);
-  }
-  if (enums.length) out.push('');
-  out.push(`export interface ${ctx.Entity} {`);
-  out.push('  readonly id: string;');
-  for (const f of ctx.fields) {
-    if (f.type === 'date') out.push('  /** ISO date, never a Date object. */');
-    out.push(`  ${f.name}: ${tsType(ctx, f)};`);
-  }
-  out.push('}');
-  return file(out);
-}
+const requiredMessage = (f) => `${f.label} is required`;
+const minMessage = (f) => `${f.label} must be at least ${f.min}`;
+const maxMessage = (f) => `${f.label} must not exceed ${f.max}`;
+const dateMessage = (f) => `${f.label} must be a date as YYYY-MM-DD`;
+/** A required date is exactly YYYY-MM-DD; an optional one may also be empty. */
+const dateRegex = (f) => (f.required ? '^\\d{4}-\\d{2}-\\d{2}$' : '^(\\d{4}-\\d{2}-\\d{2})?$');
 
-/** The zod expression and meta for one form field, as source lines. */
-function schemaField(f) {
-  const placeholder = f.placeholder ?? (f.type === 'date' ? 'YYYY-MM-DD' : undefined);
-  const control = { string: 'text', text: 'textarea', number: 'number', boolean: 'checkbox', enum: 'select', date: 'text', ref: 'select' }[f.type];
-  const head = [`label: ${lit(f.label)}`, `control: ${lit(control)}`];
-  if (placeholder !== undefined) head.push(`placeholder: ${lit(placeholder)}`);
-  if (f.help !== undefined) head.push(`help: ${lit(f.help)}`);
-
-  const required = lit(`${f.label} is required`);
-  let chain;
+/** The zod method chain (without the leading `z.`) for one field's value, as source. */
+function fieldChain(f) {
   switch (f.type) {
     case 'string':
     case 'text':
-      chain = f.required ? `string().min(1, ${required})` : 'string()';
-      break;
-    case 'number':
-      chain = 'number()';
-      if (f.min !== undefined) chain += `.min(${f.min}, ${lit(`${f.label} must be at least ${f.min}`)})`;
-      if (f.max !== undefined) chain += `.max(${f.max}, ${lit(`${f.label} must not exceed ${f.max}`)})`;
-      break;
-    case 'boolean':
-      chain = 'boolean()';
-      break;
-    case 'enum':
-      chain = `enum([${f.options.map(lit).join(', ')}])`;
-      break;
-    case 'date': {
-      const re = f.required ? '/^\\d{4}-\\d{2}-\\d{2}$/' : '/^(\\d{4}-\\d{2}-\\d{2})?$/';
-      chain = `string().regex(${re}, ${lit(`${f.label} must be a date as YYYY-MM-DD`)})`;
-      break;
+      return f.required ? `string().min(1, ${lit(requiredMessage(f))})` : 'string()';
+    case 'number': {
+      let chain = 'number()';
+      if (f.min !== undefined) chain += `.min(${f.min}, ${lit(minMessage(f))})`;
+      if (f.max !== undefined) chain += `.max(${f.max}, ${lit(maxMessage(f))})`;
+      return chain;
     }
+    case 'boolean':
+      return 'boolean()';
+    case 'enum':
+      return `enum([${f.options.map(lit).join(', ')}])`;
+    case 'date':
+      return `string().regex(/${dateRegex(f)}/, ${lit(dateMessage(f))})`;
     case 'ref':
-      chain = f.required ? `string().min(1, ${required})` : 'string().nullable()';
-      break;
+      if (f.many) return 'array(z.string())';
+      return f.required ? `string().min(1, ${lit(requiredMessage(f))})` : 'string().nullable()';
     default:
       throw new Error(`unknown field type ${f.type}`);
   }
+}
 
+const CONTROLS = { string: 'text', text: 'textarea', number: 'number', boolean: 'checkbox', enum: 'select', date: 'text', ref: 'select' };
+
+/** What the form reads off a field: label, control, placeholder, help and, for a select, its options. */
+function fieldMeta(f) {
+  const meta = { label: f.label, control: CONTROLS[f.type] };
+  const placeholder = f.placeholder ?? (f.type === 'date' ? 'YYYY-MM-DD' : undefined);
+  if (placeholder !== undefined) meta.placeholder = placeholder;
+  if (f.help !== undefined) meta.help = f.help;
+  if (f.type === 'enum') meta.options = f.options.map((o) => ({ value: o, label: o }));
+  return meta;
+}
+
+/**
+ * One field of the full-record schema, as source lines. A form field carries the `.meta(...)` the form
+ * reads; a server-owned field (inForm false) carries its spec default instead.
+ */
+function schemaField(f) {
+  if (f.inForm === false) return [`  ${f.name}: z`, `    .${fieldChain(f)}`, `    .default(${value(f.default)}),`];
+  const meta = fieldMeta(f);
+  const head = Object.entries(meta)
+    .filter(([key]) => key !== 'options')
+    .map(([key, v]) => `${key}: ${lit(v)}`);
   if (f.type === 'enum') {
     return [
       `  ${f.name}: z`,
-      `    .${chain}`,
+      `    .${fieldChain(f)}`,
       '    .meta({',
       ...head.map((h) => `      ${h},`),
       '      options: [',
-      ...f.options.map((o) => `        { value: ${lit(o)}, label: ${lit(o)} },`),
+      ...meta.options.map((o) => `        { value: ${lit(o.value)}, label: ${lit(o.label)} },`),
       '      ],',
       '    } satisfies FormFieldMeta),',
     ];
   }
-  return [`  ${f.name}: z`, `    .${chain}`, `    .meta({ ${head.join(', ')} } satisfies FormFieldMeta),`];
+  return [`  ${f.name}: z`, `    .${fieldChain(f)}`, `    .meta({ ${head.join(', ')} } satisfies FormFieldMeta),`];
 }
 
 /** @param {ReturnType<import('./naming.cjs').buildContext>} ctx */
 function schema(ctx) {
+  const { Entity, entity } = ctx;
   const out = [
     "import { z } from 'zod';",
     "import type { FormFieldMeta } from '../forms/form-field-meta';",
     '',
-    `export const ${ctx.entity}Schema = z.object({`,
+    `export const ${entity}Schema = z.object({`,
+    '  id: z.string(),',
+    ...ctx.fields.flatMap(schemaField),
+    '});',
+    '',
+    `export const ${entity}WriteSchema = ${entity}Schema.pick({ ${ctx.formFields.map((f) => `${f.name}: true`).join(', ')} });`,
+    '',
+    `export type ${Entity} = z.infer<typeof ${entity}Schema>;`,
+    `export type ${Entity}FormModel = z.infer<typeof ${entity}WriteSchema>;`,
   ];
-  for (const f of ctx.formFields) out.push(...schemaField(f));
-  out.push('});', '', `export type ${ctx.Entity}FormModel = z.infer<typeof ${ctx.entity}Schema>;`);
+  for (const f of ctx.fields.filter((x) => x.type === 'enum')) {
+    out.push(`export type ${Entity}${cap(f.name)} = ${Entity}[${lit(f.name)}];`);
+  }
+  out.push(
+    '',
+    `export const ${entity}Contract = { entity: ${lit(Entity)}, plural: ${lit(ctx.plural)}, schema: ${entity}Schema, write: ${entity}WriteSchema } as const;`,
+  );
   return file(out);
+}
+
+/** The zod schema of one field's value: the same rules fieldChain writes as source. */
+function fieldSchema(z, f) {
+  switch (f.type) {
+    case 'string':
+    case 'text':
+      return f.required ? z.string().min(1, requiredMessage(f)) : z.string();
+    case 'number': {
+      let n = z.number();
+      if (f.min !== undefined) n = n.min(f.min, minMessage(f));
+      if (f.max !== undefined) n = n.max(f.max, maxMessage(f));
+      return n;
+    }
+    case 'boolean':
+      return z.boolean();
+    case 'enum':
+      return z.enum(f.options);
+    case 'date':
+      return z.string().regex(new RegExp(dateRegex(f)), dateMessage(f));
+    case 'ref':
+      if (f.many) return z.array(z.string());
+      return f.required ? z.string().min(1, requiredMessage(f)) : z.string().nullable();
+    default:
+      throw new Error(`unknown field type ${f.type}`);
+  }
+}
+
+/**
+ * The contract JSON the BFF compiles into C# records. The same schemas the schema file declares,
+ * built directly in memory; `npm run check:contracts` over the emitted files (run by the generator's
+ * tests) proves the two agree.
+ * @param {ReturnType<import('./naming.cjs').buildContext>} ctx
+ */
+function contract(ctx) {
+  const { z } = require('zod');
+  const shape = { id: z.string() };
+  for (const f of ctx.fields) {
+    const base = fieldSchema(z, f);
+    shape[f.name] = f.inForm === false ? base.default(f.default) : base.meta(fieldMeta(f));
+  }
+  const record = z.object(shape);
+  const write = record.pick(Object.fromEntries(ctx.formFields.map((f) => [f.name, true])));
+  const json = contractJson(z, { entity: ctx.Entity, plural: ctx.plural, schema: record, write });
+  return `${JSON.stringify(json, null, 2)}\n`;
 }
 
 /** Ref fields grouped by target entity, in order of first appearance. */
@@ -126,8 +184,7 @@ function service(ctx) {
     out.push(`import { ${t.entity}Service } from '../${kebab(t.entity)}/${kebab(t.entity)}.service';`);
   }
   out.push(
-    `import type { ${Entity} } from './${entityKebab}.model';`,
-    `import type { ${Entity}FormModel } from './${entityKebab}.schema';`,
+    `import type { ${Entity}, ${Entity}FormModel } from './${entityKebab}.schema';`,
     `import { EXAMPLE_${ctx.upperPlural} } from './${entityKebab}-example-data';`,
     '',
     "@Injectable({ providedIn: 'root' })",
@@ -217,7 +274,7 @@ function service(ctx) {
 /** @param {ReturnType<import('./naming.cjs').buildContext>} ctx */
 function exampleData(ctx) {
   const rows = ctx.spec.examples ?? [];
-  const out = [`import type { ${ctx.Entity} } from './${ctx.entityKebab}.model';`, ''];
+  const out = [`import type { ${ctx.Entity} } from './${ctx.entityKebab}.schema';`, ''];
   out.push('/**');
   out.push(' * Example data. Not real records.');
   if (ctx.refs.length) out.push(' * Reference ids point at the example rows of the entity they name.');
@@ -342,4 +399,4 @@ function serviceSpec(ctx) {
   return file(out);
 }
 
-module.exports = { model, schema, service, exampleData, serviceSpec, refTargets, blankValue };
+module.exports = { schema, contract, service, exampleData, serviceSpec, refTargets, blankValue };

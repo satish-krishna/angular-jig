@@ -1,0 +1,174 @@
+{
+  "entity": "Loan",
+  "plural": "loans",
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Reference",
+        "control": "text",
+        "placeholder": "Loan reference"
+      },
+      "branch": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Branch",
+        "control": "text",
+        "placeholder": "Pickup branch"
+      },
+      "status": {
+        "type": "string",
+        "enum": ["Requested", "Active", "Returned", "Overdue", "Lost"],
+        "label": "Status",
+        "control": "select",
+        "placeholder": "Select a status",
+        "options": [
+          {
+            "value": "Requested",
+            "label": "Requested"
+          },
+          {
+            "value": "Active",
+            "label": "Active"
+          },
+          {
+            "value": "Returned",
+            "label": "Returned"
+          },
+          {
+            "value": "Overdue",
+            "label": "Overdue"
+          },
+          {
+            "value": "Lost",
+            "label": "Lost"
+          }
+        ]
+      },
+      "extended": {
+        "type": "boolean",
+        "label": "Extended loan",
+        "control": "checkbox"
+      },
+      "bookId": {
+        "label": "Borrowed Book",
+        "control": "select",
+        "placeholder": "No book selected",
+        "type": ["string", "null"]
+      },
+      "memberIds": {
+        "default": [],
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "borrowedOn": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "label": "Borrowed On",
+        "control": "text",
+        "placeholder": "YYYY-MM-DD"
+      },
+      "remarks": {
+        "type": "string",
+        "label": "Remarks",
+        "control": "textarea",
+        "placeholder": "Counter notes"
+      }
+    },
+    "required": [
+      "id",
+      "reference",
+      "branch",
+      "status",
+      "extended",
+      "bookId",
+      "memberIds",
+      "borrowedOn",
+      "remarks"
+    ],
+    "additionalProperties": false
+  },
+  "write": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Reference",
+        "control": "text",
+        "placeholder": "Loan reference"
+      },
+      "branch": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Branch",
+        "control": "text",
+        "placeholder": "Pickup branch"
+      },
+      "status": {
+        "type": "string",
+        "enum": ["Requested", "Active", "Returned", "Overdue", "Lost"],
+        "label": "Status",
+        "control": "select",
+        "placeholder": "Select a status",
+        "options": [
+          {
+            "value": "Requested",
+            "label": "Requested"
+          },
+          {
+            "value": "Active",
+            "label": "Active"
+          },
+          {
+            "value": "Returned",
+            "label": "Returned"
+          },
+          {
+            "value": "Overdue",
+            "label": "Overdue"
+          },
+          {
+            "value": "Lost",
+            "label": "Lost"
+          }
+        ]
+      },
+      "extended": {
+        "type": "boolean",
+        "label": "Extended loan",
+        "control": "checkbox"
+      },
+      "bookId": {
+        "label": "Borrowed Book",
+        "control": "select",
+        "placeholder": "No book selected",
+        "type": ["string", "null"]
+      },
+      "borrowedOn": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "label": "Borrowed On",
+        "control": "text",
+        "placeholder": "YYYY-MM-DD"
+      },
+      "remarks": {
+        "type": "string",
+        "label": "Remarks",
+        "control": "textarea",
+        "placeholder": "Counter notes"
+      }
+    },
+    "required": ["reference", "branch", "status", "extended", "bookId", "borrowedOn", "remarks"],
+    "additionalProperties": false
+  }
+}

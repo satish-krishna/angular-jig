@@ -41,8 +41,8 @@ function generateFiles(spec, kinds = spec.kinds) {
   const ctx = buildContext(spec);
   const files = new Map();
   if (kinds.includes('entity')) {
-    files.set(ctx.paths.model, entity.model(ctx));
     files.set(ctx.paths.schema, entity.schema(ctx));
+    files.set(ctx.paths.contract, entity.contract(ctx));
     files.set(ctx.paths.service, entity.service(ctx));
     files.set(ctx.paths.example, entity.exampleData(ctx));
     files.set(ctx.paths.serviceSpec, entity.serviceSpec(ctx));
@@ -95,7 +95,7 @@ function selectKinds(option, spec, specPath) {
  * Throws one readable message per missing dependency.
  */
 function checkDependencies(tree, ctx, kinds, specPath) {
-  const onDisk = { entity: [ctx.paths.model, ctx.paths.schema, ctx.paths.service], form: [ctx.paths.form] };
+  const onDisk = { entity: [ctx.paths.schema, ctx.paths.service], form: [ctx.paths.form] };
   const problems = [];
   for (const kind of kinds) {
     for (const dep of NEEDS[kind]) {

@@ -1,0 +1,189 @@
+{
+  "entity": "Book",
+  "plural": "books",
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Book Title",
+        "control": "text",
+        "placeholder": "Book title"
+      },
+      "author": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Author",
+        "control": "text",
+        "placeholder": "Author name"
+      },
+      "genre": {
+        "type": "string",
+        "enum": ["Fiction", "Mystery", "Science", "History", "Biography", "Fantasy", "Children"],
+        "label": "Genre",
+        "control": "select",
+        "placeholder": "Select a genre",
+        "options": [
+          {
+            "value": "Fiction",
+            "label": "Fiction"
+          },
+          {
+            "value": "Mystery",
+            "label": "Mystery"
+          },
+          {
+            "value": "Science",
+            "label": "Science"
+          },
+          {
+            "value": "History",
+            "label": "History"
+          },
+          {
+            "value": "Biography",
+            "label": "Biography"
+          },
+          {
+            "value": "Fantasy",
+            "label": "Fantasy"
+          },
+          {
+            "value": "Children",
+            "label": "Children"
+          }
+        ]
+      },
+      "popularity": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 100,
+        "label": "Popularity Index",
+        "control": "number"
+      },
+      "availability": {
+        "default": "Available",
+        "type": "string",
+        "enum": ["Available", "OnLoan", "Reserved", "Lost"]
+      },
+      "condition": {
+        "default": "Good",
+        "type": "string",
+        "enum": ["Mint", "Good", "Worn", "Damaged"]
+      },
+      "timesLoaned": {
+        "default": 0,
+        "type": "number",
+        "minimum": 0
+      },
+      "onTimeRate": {
+        "default": 0,
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "holdsPlaced": {
+        "default": 0,
+        "type": "number",
+        "minimum": 0
+      },
+      "blurb": {
+        "type": "string",
+        "label": "Blurb",
+        "control": "textarea",
+        "placeholder": "Short description"
+      }
+    },
+    "required": [
+      "id",
+      "title",
+      "author",
+      "genre",
+      "popularity",
+      "availability",
+      "condition",
+      "timesLoaned",
+      "onTimeRate",
+      "holdsPlaced",
+      "blurb"
+    ],
+    "additionalProperties": false
+  },
+  "write": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Book Title",
+        "control": "text",
+        "placeholder": "Book title"
+      },
+      "author": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Author",
+        "control": "text",
+        "placeholder": "Author name"
+      },
+      "genre": {
+        "type": "string",
+        "enum": ["Fiction", "Mystery", "Science", "History", "Biography", "Fantasy", "Children"],
+        "label": "Genre",
+        "control": "select",
+        "placeholder": "Select a genre",
+        "options": [
+          {
+            "value": "Fiction",
+            "label": "Fiction"
+          },
+          {
+            "value": "Mystery",
+            "label": "Mystery"
+          },
+          {
+            "value": "Science",
+            "label": "Science"
+          },
+          {
+            "value": "History",
+            "label": "History"
+          },
+          {
+            "value": "Biography",
+            "label": "Biography"
+          },
+          {
+            "value": "Fantasy",
+            "label": "Fantasy"
+          },
+          {
+            "value": "Children",
+            "label": "Children"
+          }
+        ]
+      },
+      "popularity": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 100,
+        "label": "Popularity Index",
+        "control": "number"
+      },
+      "blurb": {
+        "type": "string",
+        "label": "Blurb",
+        "control": "textarea",
+        "placeholder": "Short description"
+      }
+    },
+    "required": ["title", "author", "genre", "popularity", "blurb"],
+    "additionalProperties": false
+  }
+}

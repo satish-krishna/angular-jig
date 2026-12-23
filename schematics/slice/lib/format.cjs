@@ -17,7 +17,7 @@ const OPTIONS = { singleQuote: true, printWidth: 100 };
  * @returns {Promise<string>}
  */
 async function formatSource(path, content) {
-  const parser = path.endsWith('.html') ? 'angular' : path.endsWith('.css') ? 'css' : 'typescript';
+  const parser = path.endsWith('.html') ? 'angular' : path.endsWith('.css') ? 'css' : path.endsWith('.json') ? 'json' : 'typescript';
   // Prettier is not idempotent on every construct (an object literal it breaks onto several
   // lines stays broken on the next pass, which changes how the surrounding call chain wraps).
   // Run it to a fixed point so the CLI's own pass finds nothing left to change.

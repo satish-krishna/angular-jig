@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { FIXTURES, SLICE_DIR, BASE_ROUTES, cliRun, generate, generateFixture, readFixture, workspace } from './run.mjs';
@@ -44,7 +45,7 @@ describe.each(FIXTURES)('golden exemplar: %s', (name) => {
   it('emits files that Prettier would leave alone, so the CLI formatting pass is a no-op', async () => {
     const options = JSON.parse(readFileSync(join(SLICE_DIR, '..', '..', '.prettierrc'), 'utf8'));
     for (const [path, content] of await generateFixture(name)) {
-      const parser = path.endsWith('.html') ? 'angular' : path.endsWith('.css') ? 'css' : 'typescript';
+      const parser = path.endsWith('.html') ? 'angular' : path.endsWith('.css') ? 'css' : path.endsWith('.json') ? 'json' : 'typescript';
       expect(await prettier.format(content, { singleQuote: options.singleQuote, printWidth: options.printWidth, parser }), path).toBe(content);
     }
   });
@@ -68,6 +69,52 @@ describe('the generator header (Decision G4)', () => {
   it('the header names the generator version, so an app knows which version wrote each file', () => {
     expect(GENERATOR_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
     expect(GENERATED_HEADER).toBe(`// ${GENERATED_MARKER} ${GENERATOR_VERSION} from its spec. Edit in place; reshape via the spec and --force.`);
+  });
+});
+
+describe('zod as the source of the server contract', () => {
+  it.each(FIXTURES)('%s: no model file; the schema file holds the record, the write schema and the contract marker', async (name) => {
+    const files = await generateFixture(name);
+    const Entity = parseSpec(JSON.parse(readFixture(name))).spec.entity;
+    const entity = Entity.charAt(0).toLowerCase() + Entity.slice(1);
+    expect(files.has(`src/app/${name}/${name}.model.ts`)).toBe(false);
+    expect(files.has(`bff/src/AppApi/Contracts/${name}.schema.json`)).toBe(true);
+    const source = files.get(`src/app/${name}/${name}.schema.ts`);
+    expect(source).toContain(`export const ${entity}Schema = z.object({\n  id: z.string(),`);
+    expect(source).toContain(`export const ${entity}WriteSchema = ${entity}Schema.pick({`);
+    expect(source).toContain(`export type ${Entity} = z.infer<typeof ${entity}Schema>;`);
+    expect(source).toContain(`export type ${Entity}FormModel = z.infer<typeof ${entity}WriteSchema>;`);
+    expect(source).toMatch(new RegExp(`export const ${entity}Contract = \\{\\s*entity: '${Entity}',\\s*plural: '[a-z-]+',\\s*schema: ${entity}Schema,\\s*write: ${entity}WriteSchema,\\s*\\} as const;`));
+    for (const [path, content] of files) {
+      if (path.endsWith('.ts')) expect(content, path).not.toContain(`./${name}.model`);
+    }
+  });
+
+  it('the write schema holds exactly the form fields; server-owned fields stay in the record only', async () => {
+    const contract = JSON.parse((await generateFixture('book')).get('bff/src/AppApi/Contracts/book.schema.json'));
+    expect(Object.keys(contract.schema.properties)).toEqual(['id', 'title', 'author', 'genre', 'popularity', 'availability', 'condition', 'timesLoaned', 'onTimeRate', 'holdsPlaced', 'blurb']);
+    expect(Object.keys(contract.write.properties)).toEqual(['title', 'author', 'genre', 'popularity', 'blurb']);
+    expect(contract.write.required).not.toContain('id');
+    expect(contract.schema.additionalProperties).toBe(false);
+    expect(contract.write.additionalProperties).toBe(false);
+  });
+
+  // The contract JSON is built in memory from the spec; the schema file is TypeScript. Two descriptions of
+  // one shape would drift, so run the real export over the emitted files and demand it agrees byte for byte.
+  it.each(FIXTURES)('%s: npm run check:contracts finds the emitted contract up to date', async (name) => {
+    const dir = mkdtempSync(join(tmpdir(), 'slice-contracts-'));
+    try {
+      symlinkSync(join(SLICE_DIR, '..', '..', 'node_modules'), join(dir, 'node_modules'), 'junction');
+      for (const [path, content] of await generateFixture(name)) {
+        mkdirSync(join(dir, path, '..'), { recursive: true });
+        writeFileSync(join(dir, path), content);
+      }
+      const script = join(SLICE_DIR, '..', '..', 'scripts', 'contracts.mjs');
+      const r = spawnSync(process.execPath, [script, '--check', '--root', dir], { encoding: 'utf8' });
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -247,7 +294,7 @@ describe('the schematic through the devkit runner', () => {
       expect(result.ok).toBe(false);
       expect(result.conflicts).toEqual(['src/app/loan/loan.service.ts']);
       expect(read(dir, 'src/app/loan/loan.service.ts')).toBe('// hand written\n');
-      expect(existsSync(join(dir, 'src/app/loan/loan.model.ts'))).toBe(false);
+      expect(existsSync(join(dir, 'src/app/loan/loan.schema.ts'))).toBe(false);
       expect(existsSync(join(dir, 'src/app/loans'))).toBe(false);
       expect(read(dir, 'src/app/app.routes.ts')).toBe(BASE_ROUTES);
     });
@@ -259,14 +306,14 @@ describe('the schematic through the devkit runner', () => {
       const again = await cliRun(dir, 'specs/book.json');
       expect(again.ok, again.message).toBe(true);
       expect(again.conflicts).toEqual([]);
-      expect(again.message).toContain('Unchanged: src/app/book/book.model.ts');
+      expect(again.message).toContain('Unchanged: src/app/book/book.schema.ts');
       expect(walk(dir).map((p) => [p, read(dir, p)])).toEqual(before);
     });
 
     it('treats a file that differs only in CRLF line endings as unchanged', async () => {
       const dir = setup();
       expect((await cliRun(dir, 'specs/book.json')).ok).toBe(true);
-      const model = 'src/app/book/book.model.ts';
+      const model = 'src/app/book/book.schema.ts';
       writeFileSync(join(dir, model), read(dir, model).replace(/\n/g, '\r\n'));
       const again = await cliRun(dir, 'specs/book.json');
       expect(again.ok, again.message).toBe(true);
@@ -276,21 +323,21 @@ describe('the schematic through the devkit runner', () => {
     it('creates a missing file and leaves the identical ones alone', async () => {
       const dir = setup();
       expect((await cliRun(dir, 'specs/book.json')).ok).toBe(true);
-      rmSync(join(dir, 'src/app/book/book.model.ts'));
+      rmSync(join(dir, 'src/app/book/book.schema.ts'));
       const again = await cliRun(dir, 'specs/book.json');
       expect(again.ok, again.message).toBe(true);
-      expect(read(dir, 'src/app/book/book.model.ts')).toBe(readFileSync(join(SLICE_DIR, 'golden/book/src/app/book/book.model.ts'), 'utf8'));
+      expect(read(dir, 'src/app/book/book.schema.ts')).toBe(readFileSync(join(SLICE_DIR, 'golden/book/src/app/book/book.schema.ts'), 'utf8'));
     });
 
     it('refuses a file a person changed, and writes nothing', async () => {
       const dir = setup();
       expect((await cliRun(dir, 'specs/book.json')).ok).toBe(true);
       writeFileSync(join(dir, 'src/app/ui/book-form/book-form.html'), `${read(dir, 'src/app/ui/book-form/book-form.html')}<!-- edited -->\n`);
-      rmSync(join(dir, 'src/app/book/book.model.ts'));
+      rmSync(join(dir, 'src/app/book/book.schema.ts'));
       const again = await cliRun(dir, 'specs/book.json');
       expect(again.ok).toBe(false);
       expect(again.conflicts).toEqual(['src/app/ui/book-form/book-form.html']);
-      expect(existsSync(join(dir, 'src/app/book/book.model.ts'))).toBe(false);
+      expect(existsSync(join(dir, 'src/app/book/book.schema.ts'))).toBe(false);
     });
 
     it('replaces a placeholder without --force', async () => {
@@ -309,7 +356,7 @@ describe('the schematic through the devkit runner', () => {
       const dir = setup(['loan']);
       expect((await cliRun(dir, 'specs/loan.json')).ok).toBe(true);
       const before = walk(dir).map((p) => [p, read(dir, p)]);
-      writeFileSync(join(dir, 'src/app/loan/loan.model.ts'), '// edited by hand\n');
+      writeFileSync(join(dir, 'src/app/loan/loan.schema.ts'), '// edited by hand\n');
       const forced = await cliRun(dir, 'specs/loan.json', { force: true });
       expect(forced.ok, forced.message).toBe(true);
       expect(walk(dir).map((p) => [p, read(dir, p)])).toEqual(before);
@@ -332,7 +379,7 @@ describe('the schematic through the devkit runner', () => {
       const dir = setup();
       const r = await cliRun(dir, 'specs/book.json', { kinds: 'entity' });
       expect(r.ok, r.message).toBe(true);
-      expect(existsSync(join(dir, 'src/app/book/book.model.ts'))).toBe(true);
+      expect(existsSync(join(dir, 'src/app/book/book.schema.ts'))).toBe(true);
       expect(existsSync(join(dir, 'src/app/ui/book-form'))).toBe(false);
       expect(existsSync(join(dir, 'src/app/books'))).toBe(false);
       expect(read(dir, 'src/app/app.routes.ts')).toBe(BASE_ROUTES);
@@ -376,7 +423,7 @@ describe('the schematic through the devkit runner', () => {
 
   it('generateFiles emits only the kinds it is given', () => {
     const spec = parseSpec(JSON.parse(readFixture('book'))).spec;
-    expect([...generateFiles(spec, ['entity']).keys()].every((p) => p.startsWith('src/app/book/'))).toBe(true);
+    expect([...generateFiles(spec, ['entity']).keys()].every((p) => p.startsWith('src/app/book/') || p === 'bff/src/AppApi/Contracts/book.schema.json')).toBe(true);
     expect([...generateFiles(spec, ['form']).keys()].every((p) => p.startsWith('src/app/ui/book-form/'))).toBe(true);
   });
 
@@ -403,7 +450,7 @@ describe('the schematic through the devkit runner', () => {
       member.examples.forEach((r) => delete r.name);
       const tree = workspace(loanWith(member));
       await expect(generate('specs/loan.json', tree)).rejects.toThrow(/memberIds: ref label "name" is not a field of Member/);
-      expect(tree.exists('src/app/loan/loan.model.ts')).toBe(false);
+      expect(tree.exists('src/app/loan/loan.schema.ts')).toBe(false);
     });
 
     it('rejects a label that is not a string-valued field of the target', async () => {
@@ -441,7 +488,7 @@ describe('the schematic through the devkit runner', () => {
     data.extra = true;
     const tree = workspace({ 'specs/book.json': JSON.stringify(data) });
     await expect(generate('specs/book.json', tree)).rejects.toThrow(/not valid:[\s\S]*fields\.0\.label/);
-    expect(tree.exists('src/app/book/book.model.ts')).toBe(false);
+    expect(tree.exists('src/app/book/book.schema.ts')).toBe(false);
   });
 
   it('only emits the kinds the spec lists', async () => {
