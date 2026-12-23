@@ -165,6 +165,9 @@ function viewModel(ctx) {
     '  readonly canWrite = computed(() => this.session.isAuthenticated());',
     `  readonly columnCount = computed(() => ${p.columns.length} + (this.canWrite() ? 1 : 0));`,
     '',
+    '  /** True while a save is in flight: a second save is ignored and the form disables its submit. */',
+    '  readonly saving = signal(false);',
+    '',
     '  /** Why the last save failed, or null. The dialog stays open while it is set. */',
     '  readonly saveError = signal<string | null>(null);',
     '  /** Why the last delete failed, or null. */',
@@ -255,6 +258,8 @@ function viewModel(ctx) {
     `  async save(model: ${Entity}FormModel, dialog: { close(): void }): Promise<void> {`,
     '    const id = this.editing();',
     ...(p.m.createRoute ? ['    if (!id) return;'] : []),
+    '    if (this.saving()) return;',
+    '    this.saving.set(true);',
     '    this.saveError.set(null);',
     '    try {',
     ...(p.m.createRoute
@@ -263,6 +268,8 @@ function viewModel(ctx) {
     '    } catch (error) {',
     `      this.saveError.set(describeFailure(error, ${TEXT}.saveFailed));`,
     '      return;',
+    '    } finally {',
+    '      this.saving.set(false);',
     '    }',
     '    this.editing.set(null);',
     '    dialog.close();',
@@ -344,6 +351,7 @@ function formElement(ctx, p, indent, mode, dialogRef, item) {
   if (mode === 'edit') lines.push(`  [initialValue]="${item}"`);
   for (const f of p.refForms) lines.push(`  [${f.name}Options]="vm.${f.name}Options()"`);
   lines.push(
+    '  [saving]="vm.saving()"',
     `  submitLabel="${mode === 'edit' ? 'Update' : 'Create'}"`,
     `  (save${Entity})="vm.save($event, ${dialogRef})"`,
     `  (cancel)="${dialogRef}.close()"`,
@@ -782,6 +790,18 @@ function viewModelSpec(ctx) {
     );
   }
   out.push(
+    '',
+    "  it('a second save while the first is pending sends one request', async () => {",
+    "    await seed([record('9')]);",
+    "    vm.startEdit('9');",
+    '    const first = vm.save(candidate(), dialog);',
+    '    const second = vm.save(candidate(), dialog);',
+    '    expect(vm.saving()).toBe(true);',
+    "    http.expectOne({ method: 'PUT', url: `${URL}/9` }).flush(record('9'));",
+    '    await Promise.all([first, second]);',
+    '    expect(vm.saving()).toBe(false);',
+    '    expect(closed).toBe(1);',
+    '  });',
     '',
     "  it('updates rather than creates when a record is being edited', async () => {",
     "    await seed([record('9')]);",

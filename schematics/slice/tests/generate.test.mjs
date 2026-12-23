@@ -303,6 +303,45 @@ describe('services call the API through the BFF', () => {
     expect(vmSpec).toContain("a 401 on save sets saveError and keeps the dialog open");
   });
 
+  it('every entity run emits the same shared entity-changes service', async () => {
+    const [book, loan] = [await generateFixture('book'), await generateFixture('loan')];
+    expect(book.get('src/app/data/entity-changes.ts')).toBe(loan.get('src/app/data/entity-changes.ts'));
+    expect(book.get('src/app/data/entity-changes.ts')).toContain('changed(entity: string): void');
+    expect(book.get('src/app/data/entity-changes.ts')).toContain('version(entity: string): Signal<number>');
+  });
+
+  it('every service reports its writes; a service reads the version of each entity it references, and the target never names a referrer', async () => {
+    const book = (await generateFixture('book')).get('src/app/book/book.service.ts');
+    const loan = (await generateFixture('loan')).get('src/app/loan/loan.service.ts');
+    expect(book.match(/this\.changes\.changed\('Book'\)/g)).toHaveLength(3);
+    expect(loan.match(/this\.changes\.changed\('Loan'\)/g)).toHaveLength(3);
+    expect(loan).toContain("this.changes.version('Book')();");
+    expect(loan).toContain("this.changes.version('Member')();");
+    expect(book).not.toContain('version(');
+    expect(book).not.toMatch(/Loan|Member/);
+  });
+
+  it('the loan service spec proves a Book change reloads the loan list; the book spec proves remove reports a change', async () => {
+    const files = await generateFixture('loan');
+    expect(files.get('src/app/loan/loan.service.spec.ts')).toContain("it('reloads the list when a Book changes");
+    expect(files.get('src/app/loan/loan.service.spec.ts')).toContain("it('reloads the list when a Member changes");
+    const book = (await generateFixture('book')).get('src/app/book/book.service.spec.ts');
+    expect(book).toContain("expect(version()).toBe(before + 1);");
+    expect(book).not.toContain('reloads the list when a');
+  });
+
+  it.each(FIXTURES)('%s: a save in flight is ignored and the form submit is disabled while saving', async (name) => {
+    const files = await generateFixture(name);
+    const plural = parseSpec(JSON.parse(readFixture(name))).spec.plural;
+    const vm = files.get(`src/app/${plural}/${plural}.view-model.ts`);
+    expect(vm).toContain('if (this.saving()) return;');
+    expect(vm).toMatch(/\} finally \{\s*this\.saving\.set\(false\);/);
+    expect(files.get(`src/app/${plural}/${plural}.view-model.spec.ts`)).toContain('a second save while the first is pending sends one request');
+    expect(files.get(`src/app/${plural}/${plural}.html`)).toContain('[saving]="vm.saving()"');
+    expect(files.get(`src/app/ui/${name}-form/${name}-form.html`)).toContain('[disabled]="saving()"');
+    expect(files.get(`src/app/ui/${name}-form/${name}-form.ts`)).toContain('readonly saving = input(false);');
+  });
+
   it('a createRoute screen has no create call and no create dialog, and gates its link on canWrite', () => {
     const data = JSON.parse(readFixture('book'));
     data.manage.createRoute = '/books/new';
@@ -528,7 +567,7 @@ describe('the schematic through the devkit runner', () => {
 
   it('generateFiles emits only the kinds it is given', () => {
     const spec = parseSpec(JSON.parse(readFixture('book'))).spec;
-    expect([...generateFiles(spec, ['entity']).keys()].every((p) => p.startsWith('src/app/book/') || p === 'bff/src/AppApi/Contracts/book.schema.json' || p === 'bff/src/AppApi/Entities/Books/book.seed.json')).toBe(true);
+    expect([...generateFiles(spec, ['entity']).keys()].every((p) => p.startsWith('src/app/book/') || p === 'bff/src/AppApi/Contracts/book.schema.json' || p === 'bff/src/AppApi/Entities/Books/book.seed.json' || p === 'src/app/data/entity-changes.ts')).toBe(true);
     expect([...generateFiles(spec, ['form']).keys()].every((p) => p.startsWith('src/app/ui/book-form/'))).toBe(true);
   });
 

@@ -17,6 +17,7 @@
           </hlm-dialog-header>
           <app-loan-form
             [bookIdOptions]="vm.bookIdOptions()"
+            [saving]="vm.saving()"
             submitLabel="Create"
             (saveLoan)="vm.save($event, createDialog)"
             (cancel)="createDialog.close()"
@@ -109,6 +110,7 @@
                         <app-loan-form
                           [initialValue]="loan"
                           [bookIdOptions]="vm.bookIdOptions()"
+                          [saving]="vm.saving()"
                           submitLabel="Update"
                           (saveLoan)="vm.save($event, editDialog)"
                           (cancel)="editDialog.close()"

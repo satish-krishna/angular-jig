@@ -146,7 +146,8 @@ function refTargets(ctx) {
 
 /** @param {ReturnType<import('./naming.cjs').buildContext>} ctx */
 function service(ctx) {
-  const { Entity, entity, entityKebab, list } = ctx;
+  const { Entity, entityKebab, list } = ctx;
+  const targets = refTargets(ctx);
   const manyRefs = ctx.refs.filter((f) => f.many);
   const URL = `${ctx.upperPlural}_URL`;
   const plural = ctx.spec.labels.plural;
@@ -154,6 +155,7 @@ function service(ctx) {
     "import { HttpClient, HttpErrorResponse, httpResource } from '@angular/common/http';",
     "import { Injectable, computed, inject, linkedSignal } from '@angular/core';",
     "import { firstValueFrom } from 'rxjs';",
+    "import { EntityChanges } from '../data/entity-changes';",
     `import type { ${Entity}, ${Entity}FormModel } from './${entityKebab}.schema';`,
     '',
     `const ${URL} = ${lit(`/api/${ctx.plural}`)};`,
@@ -166,7 +168,17 @@ function service(ctx) {
     "@Injectable({ providedIn: 'root' })",
     `export class ${Entity}Service {`,
     '  private readonly http = inject(HttpClient);',
-    `  private readonly resource = httpResource<${Entity}[]>(() => ${URL});`,
+    '  private readonly changes = inject(EntityChanges);',
+    ...(targets.length
+      ? [
+          "  // Reading a target's version inside the request reloads this list whenever a referenced entity changes,",
+          '  // because the server prunes references to a deleted record. Targets never name their referrers.',
+          `  private readonly resource = httpResource<${Entity}[]>(() => {`,
+          ...targets.map((t) => `    this.changes.version(${lit(t.entity)})();`),
+          `    return ${URL};`,
+          '  });',
+        ]
+      : [`  private readonly resource = httpResource<${Entity}[]>(() => ${URL});`]),
     '',
     '  // Writable so a write can show its result before the next reload; a fresh server list replaces it.',
     `  private readonly _${list} = linkedSignal<readonly ${Entity}[]>(() => (this.resource.hasValue() ? this.resource.value() : []));`,
@@ -201,24 +213,61 @@ function service(ctx) {
     `  async create(candidate: ${Entity}FormModel): Promise<${Entity}> {`,
     `    const created = await firstValueFrom(this.http.post<${Entity}>(${URL}, candidate));`,
     `    this._${list}.update((items) => [...items, created]);`,
+    `    this.changes.changed(${lit(Entity)});`,
     '    return created;',
     '  }',
     '',
     `  async update(id: string, patch: ${Entity}FormModel): Promise<${Entity}> {`,
     `    const updated = await firstValueFrom(this.http.put<${Entity}>(\`\${${URL}}/\${encodeURIComponent(id)}\`, patch));`,
     `    this._${list}.update((items) => items.map((item) => (item.id === id ? updated : item)));`,
+    `    this.changes.changed(${lit(Entity)});`,
     '    return updated;',
     '  }',
     '',
-    '  /** Deletes, then reloads, because the server also clears references to the record from other entities. */',
+    '  /** Deletes, then reloads this list and tells the entities that reference it to reload theirs, because the server clears those references. */',
     '  async remove(id: string): Promise<void> {',
     `    await firstValueFrom(this.http.delete<void>(\`\${${URL}}/\${encodeURIComponent(id)}\`));`,
     `    this._${list}.update((items) => items.filter((item) => item.id !== id));`,
+    `    this.changes.changed(${lit(Entity)});`,
     '    this.reload();',
     '  }',
     '}',
   );
   return file(out);
+}
+
+/** The one shared file every entity's service uses to tell the others it changed. Identical for every entity. */
+function entityChanges() {
+  return file([
+    "import { Injectable, signal, type Signal, type WritableSignal } from '@angular/core';",
+    '',
+    '/**',
+    ' * A per-entity change counter. A service bumps its own entity after a successful write; a service that',
+    " * references another entity reads that entity's version in its list request, so it reloads when the target",
+    ' * changes (the server prunes references to a deleted record). The target never names its referrers.',
+    ' */',
+    "@Injectable({ providedIn: 'root' })",
+    'export class EntityChanges {',
+    '  private readonly counters = new Map<string, WritableSignal<number>>();',
+    '',
+    '  version(entity: string): Signal<number> {',
+    '    return this.counter(entity).asReadonly();',
+    '  }',
+    '',
+    '  changed(entity: string): void {',
+    '    this.counter(entity).update((n) => n + 1);',
+    '  }',
+    '',
+    '  private counter(entity: string): WritableSignal<number> {',
+    '    let counter = this.counters.get(entity);',
+    '    if (!counter) {',
+    '      counter = signal(0);',
+    '      this.counters.set(entity, counter);',
+    '    }',
+    '    return counter;',
+    '  }',
+    '}',
+  ]);
 }
 
 /**
@@ -258,6 +307,7 @@ function serviceSpec(ctx) {
     "import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';",
     "import { ApplicationRef } from '@angular/core';",
     "import { TestBed } from '@angular/core/testing';",
+    "import { EntityChanges } from '../data/entity-changes';",
     `import { ${Entity}Service } from './${entityKebab}.service';`,
     `import type { ${Entity}, ${Entity}FormModel } from './${entityKebab}.schema';`,
     '',
@@ -284,6 +334,8 @@ function serviceSpec(ctx) {
     '  });',
     '',
     '  afterEach(() => http.verify());',
+    '',
+    `  const version = () => TestBed.inject(EntityChanges).version(${lit(Entity)})();`,
     '',
     '  /** Lets the resource take in the response it was just flushed. */',
     '  async function settle(): Promise<void> {',
@@ -324,17 +376,20 @@ function serviceSpec(ctx) {
     '',
     "  it('creates a record: posts the write model and adds exactly the record the server returns', async () => {",
     '    const service = await load([]);',
+    '    const before = version();',
     '    const pending = service.create(CANDIDATE);',
     "    const request = http.expectOne({ method: 'POST', url: URL });",
     '    expect(request.request.body).toEqual(CANDIDATE);',
     '    request.flush(CREATED, { status: 201, statusText: \'Created\' });',
     '    await expect(pending).resolves.toEqual(CREATED);',
+    '    expect(version()).toBe(before + 1);',
     `    expect(service.${list}()).toEqual([CREATED]);`,
     "    expect(service.byId('9')).toEqual(CREATED);",
     '  });',
     '',
     "  it('leaves the list alone and rejects with the HttpErrorResponse when a create is refused', async () => {",
     '    const service = await load([]);',
+    '    const before = version();',
     '    const pending = service.create(CANDIDATE);',
     "    http.expectOne({ method: 'POST', url: URL }).flush('no', { status: 401, statusText: 'Unauthorized' });",
     '    await expect(pending).rejects.toMatchObject({ status: 401 });',
@@ -344,25 +399,41 @@ function serviceSpec(ctx) {
     "  it('updates a record: puts the full write model and shows the record the server returns', async () => {",
     '    const service = await load([CREATED]);',
     `    const changes: ${Entity}FormModel = { ...CANDIDATE, ${target.name}: ${value(changedValue(target))} };`,
+    '    const before = version();',
     "    const pending = service.update('9', changes);",
     `    const request = http.expectOne({ method: 'PUT', url: \`\${URL}/9\` });`,
     '    expect(request.request.body).toEqual(changes);',
     '    request.flush({ ...CREATED, ...changes });',
     '    await pending;',
+    '    expect(version()).toBe(before + 1);',
     `    expect(service.byId('9')?.${target.name}).toEqual(${value(changedValue(target))});`,
     '  });',
     '',
     "  it('remove deletes, then reloads so server-side pruning shows', async () => {",
     '    const service = await load([CREATED]);',
+    '    const before = version();',
     "    const pending = service.remove('9');",
     "    http.expectOne({ method: 'DELETE', url: `${URL}/9` }).flush(null, { status: 204, statusText: 'No Content' });",
     '    await pending;',
+    '    expect(version()).toBe(before + 1);',
     '    TestBed.tick();',
     "    http.expectOne({ method: 'GET', url: URL }).flush([]);",
     '    await settle();',
     `    expect(service.${list}()).toEqual([]);`,
     '  });',
   );
+  for (const t of refTargets(ctx)) {
+    out.push(
+      '',
+      `  it('reloads the list when a ${t.entity} changes, because the server prunes references to it', async () => {`,
+      '    await load([]);',
+      `    TestBed.inject(EntityChanges).changed(${lit(t.entity)});`,
+      '    TestBed.tick();',
+      "    http.expectOne({ method: 'GET', url: URL }).flush([]);",
+      '    await settle();',
+      '  });',
+    );
+  }
   for (const f of manyRefs) {
     out.push(
       '',
@@ -377,4 +448,4 @@ function serviceSpec(ctx) {
   return file(out);
 }
 
-module.exports = { schema, contract, service, seed, serviceSpec, refTargets, blankValue };
+module.exports = { schema, contract, service, entityChanges, seed, serviceSpec, refTargets, blankValue };

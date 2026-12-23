@@ -16,6 +16,7 @@
             <p hlmDialogDescription>{{ vm.text.createDescription }}</p>
           </hlm-dialog-header>
           <app-member-form
+            [saving]="vm.saving()"
             submitLabel="Create"
             (saveMember)="vm.save($event, createDialog)"
             (cancel)="createDialog.close()"
@@ -107,6 +108,7 @@
                       @if (vm.editingMember(); as member) {
                         <app-member-form
                           [initialValue]="member"
+                          [saving]="vm.saving()"
                           submitLabel="Update"
                           (saveMember)="vm.save($event, editDialog)"
                           (cancel)="editDialog.close()"

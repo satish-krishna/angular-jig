@@ -132,6 +132,8 @@ function form(ctx) {
   }
   out.push(
     "  readonly submitLabel = input('Save');",
+    '  /** True while the caller is saving: the submit button is disabled so a second click cannot send a second request. */',
+    '  readonly saving = input(false);',
     `  readonly save${Entity} = output<${modelType}>();`,
     '  readonly cancel = output<void>();',
     '',
@@ -192,7 +194,7 @@ function formTemplate(ctx) {
   out.push(
     '',
     '    <hlm-field orientation="horizontal">',
-    '      <button hlmBtn type="submit">{{ submitLabel() }}</button>',
+    '      <button hlmBtn type="submit" [disabled]="saving()">{{ submitLabel() }}</button>',
     '      <button hlmBtn type="button" variant="outline" (click)="cancel.emit()">Cancel</button>',
     '    </hlm-field>',
     '  </hlm-field-group>',

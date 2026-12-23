@@ -43,6 +43,7 @@ function generateFiles(spec, kinds = spec.kinds) {
   if (kinds.includes('entity')) {
     files.set(ctx.paths.schema, entity.schema(ctx));
     files.set(ctx.paths.contract, entity.contract(ctx));
+    files.set(ctx.paths.entityChanges, entity.entityChanges());
     files.set(ctx.paths.service, entity.service(ctx));
     files.set(ctx.paths.seed, entity.seed(ctx));
     files.set(ctx.paths.serviceSpec, entity.serviceSpec(ctx));
