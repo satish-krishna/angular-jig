@@ -74,6 +74,7 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
 
     public CapturingLoggerProvider Logs { get; } = new();
     public IReadOnlyList<TestApiRoute> ApiRoutes { get; }
+    public Func<HttpMessageHandler>? IdpBackchannelHandler { get; }
 
     public InProcessOidcHandler OidcHandler { get; } = new();
     public RecordingGuestUpgradeHandler UpgradeHandler { get; } = new();
@@ -98,7 +99,8 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
         string? spaDevServerUrl = null,
         IReadOnlyDictionary<string, string?>? extraConfig = null,
         string environmentName = "Production",
-        IReadOnlyList<TestApiRoute>? apiRoutes = null)
+        IReadOnlyList<TestApiRoute>? apiRoutes = null,
+        Func<HttpMessageHandler>? idpBackchannelHandler = null)
     {
         DownstreamBaseUrl = downstreamBaseUrl;
         GuestMode = guestMode;
@@ -110,6 +112,7 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
         ExtraConfig = extraConfig;
         EnvironmentName = environmentName;
         ApiRoutes = apiRoutes ?? SampleRoutes;
+        IdpBackchannelHandler = idpBackchannelHandler;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -183,7 +186,7 @@ public sealed class BffTestAppFactory : WebApplicationFactory<Program>
             services.AddSingleton<IGuestUpgradeHandler>(UpgradeHandler);
 
             services.AddHttpClient(OidcClientService.BackchannelHttpClientName)
-                .ConfigurePrimaryHttpMessageHandler(() => OidcHandler);
+                .ConfigurePrimaryHttpMessageHandler(() => IdpBackchannelHandler?.Invoke() ?? OidcHandler);
         });
     }
 

@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// Real Keycloak end-to-end authentication test for StrictBff.AspNetCore + @angular-jig/bff-auth.
-// Exercises a genuinely cross-site OIDC redirect (http://localhost:8080 -> https://127.0.0.1:5001)
+// End-to-end authentication test for StrictBff.AspNetCore + @angular-jig/bff-auth against a real
+// identity provider. E2E_IDP selects it:
+//   devidp   (default) the OpenIddict DevIdp in bff/src/DevIdp, started by this script. No Docker.
+//   keycloak a running Keycloak (docker compose -f bff/docker-compose.yml up -d keycloak).
+// Exercises a genuinely cross-site OIDC redirect (http://localhost -> https://127.0.0.1:5001)
 // with 100% SameSite=Strict __Host- cookies, PKCE S256, Guest -> User upgrade, downstream
 // user-claim forwarding via YARP, deep-link reload, zero-token browser isolation, and logout
 // without id_token_hint.
@@ -16,11 +19,38 @@ const DIST = join(ROOT, 'dist', 'angular-jig', 'browser');
 const BFF_DLL = join(ROOT, 'bff', 'src', 'BffHost', 'bin', 'Release', 'net10.0', 'BffHost.dll');
 const API_DLL = join(ROOT, 'bff', 'src', 'SampleDownstreamApi', 'bin', 'Release', 'net10.0', 'SampleDownstreamApi.dll');
 
-const KEYCLOAK_AUTHORITY = process.env.KEYCLOAK_AUTHORITY ?? 'http://localhost:8080/realms/bff-dev';
+const DEVIDP_DLL = join(ROOT, 'bff', 'src', 'DevIdp', 'bin', 'Release', 'net10.0', 'DevIdp.dll');
+
+const IDP_KIND = process.env.E2E_IDP ?? 'devidp';
+const PROVIDERS = {
+  devidp: {
+    label: 'DevIdp',
+    authority: process.env.DEVIDP_AUTHORITY ?? 'http://localhost:5100',
+    authorizePath: '/connect/authorize?',
+    endSessionPath: '/connect/endsession',
+    submitSelector: '#devidp-login',
+    logoutConfirmSelector: null,
+  },
+  keycloak: {
+    label: 'Keycloak',
+    authority: process.env.KEYCLOAK_AUTHORITY ?? 'http://localhost:8080/realms/bff-dev',
+    authorizePath: '/protocol/openid-connect/auth?',
+    endSessionPath: '/protocol/openid-connect/logout',
+    submitSelector: '#kc-login',
+    // Keycloak 26 shows a confirmation button when id_token_hint is omitted.
+    logoutConfirmSelector: '#kc-logout',
+  },
+};
+const IDP = PROVIDERS[IDP_KIND];
+if (!IDP) {
+  console.error(`Unknown E2E_IDP '${IDP_KIND}'. Use one of: ${Object.keys(PROVIDERS).join(', ')}.`);
+  process.exit(1);
+}
+const IDP_AUTHORITY = IDP.authority;
 const BFF_ORIGIN = process.env.BFF_ORIGIN ?? 'https://127.0.0.1:5001';
 const API_ORIGIN = process.env.API_ORIGIN ?? 'http://127.0.0.1:5002';
-const KEYCLOAK_USER = process.env.KEYCLOAK_USER ?? 'commander';
-const KEYCLOAK_PASSWORD = process.env.KEYCLOAK_PASSWORD ?? 'hero123';
+const E2E_USER = process.env.E2E_USER ?? 'commander';
+const E2E_PASSWORD = process.env.E2E_PASSWORD ?? 'hero123';
 
 function assert(condition, message) {
   if (!condition) {
@@ -32,6 +62,7 @@ for (const [label, path] of [
   ['built SPA', join(DIST, 'index.html')],
   ['BffHost.dll', BFF_DLL],
   ['SampleDownstreamApi.dll', API_DLL],
+  ...(IDP_KIND === 'devidp' ? [['DevIdp.dll', DEVIDP_DLL]] : []),
 ]) {
   if (!existsSync(path)) {
     console.error(`Missing ${label} at ${path}. Build the Angular app and BFF Release artifacts first.`);
@@ -78,15 +109,30 @@ function collectLogs(proc, prefix) {
   return lines;
 }
 
-await waitForHttp(`${KEYCLOAK_AUTHORITY}/.well-known/openid-configuration`, 'Keycloak OIDC discovery');
-console.log(`Keycloak discovery ready at ${KEYCLOAK_AUTHORITY}`);
+let idpProc = null;
+let idpLogs = [];
+if (IDP_KIND === 'devidp') {
+  idpProc = spawn('dotnet', [DEVIDP_DLL, '--urls', IDP_AUTHORITY], {
+    cwd: join(ROOT, 'bff', 'src', 'DevIdp'),
+    env: {
+      ...process.env,
+      ASPNETCORE_ENVIRONMENT: 'Development',
+      DevIdp__Issuer: `${IDP_AUTHORITY}/`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  idpLogs = collectLogs(idpProc, 'devidp');
+}
+
+await waitForHttp(`${IDP_AUTHORITY}/.well-known/openid-configuration`, `${IDP.label} OIDC discovery`);
+console.log(`${IDP.label} discovery ready at ${IDP_AUTHORITY}`);
 
 const apiProc = spawn('dotnet', [API_DLL, '--urls', API_ORIGIN], {
   cwd: join(ROOT, 'bff', 'src', 'SampleDownstreamApi'),
   env: {
     ...process.env,
     ASPNETCORE_ENVIRONMENT: 'Production',
-    Auth__IdpAuthority: KEYCLOAK_AUTHORITY,
+    Auth__IdpAuthority: IDP_AUTHORITY,
     Auth__RequireHttpsMetadata: 'false',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -97,11 +143,11 @@ const bffProc = spawn('dotnet', [BFF_DLL, '--urls', BFF_ORIGIN, '--webroot', DIS
   cwd: join(ROOT, 'bff', 'src', 'BffHost'),
   env: {
     ...process.env,
-    ASPNETCORE_ENVIRONMENT: 'Development', // Keycloak is plain HTTP here; RequireHttpsMetadata=false is Development-only.
+    ASPNETCORE_ENVIRONMENT: 'Development', // The IdP is plain HTTP here; RequireHttpsMetadata=false is Development-only.
     Bff__SpaDevServerUrl: '',
     Bff__DownstreamApiBaseUrl: API_ORIGIN,
-    Bff__Oidc__Authority: KEYCLOAK_AUTHORITY,
-    Bff__Oidc__ClientSecret: process.env.KEYCLOAK_CLIENT_SECRET ?? 'bff-dev-secret-change-in-prod',
+    Bff__Oidc__Authority: IDP_AUTHORITY,
+    Bff__Oidc__ClientSecret: process.env.E2E_CLIENT_SECRET ?? 'bff-dev-secret-change-in-prod',
     Bff__Oidc__RequireHttpsMetadata: 'false',
     Bff__Guest__Mode: 'Lazy',
   },
@@ -170,10 +216,10 @@ try {
 
   page.on('request', (req) => {
     const url = req.url();
-    if (url.includes('/protocol/openid-connect/auth?')) {
+    if (url.includes(IDP.authorizePath)) {
       capturedAuthorizeUrl = url;
     }
-    if (url.includes('/protocol/openid-connect/logout')) {
+    if (url.includes(IDP.endSessionPath)) {
       capturedLogoutNavigationUrl = url;
     }
   });
@@ -233,18 +279,18 @@ try {
   await page.getByRole('button', { name: 'Sign in with OIDC (PKCE)' }).click();
   await page.waitForSelector('#username', { timeout: 15_000 });
 
-  assert(capturedAuthorizeUrl !== null, 'Did not observe OIDC authorization redirect to Keycloak');
+  assert(capturedAuthorizeUrl !== null, `Did not observe OIDC authorization redirect to ${IDP.label}`);
   const authUrl = new URL(capturedAuthorizeUrl);
   assert(authUrl.searchParams.get('code_challenge_method') === 'S256', 'PKCE must use S256');
   assert((authUrl.searchParams.get('code_challenge') ?? '').length >= 43, 'PKCE code_challenge missing or too short');
   assert((authUrl.searchParams.get('state') ?? '').length >= 20, 'OIDC state missing');
   assert((authUrl.searchParams.get('nonce') ?? '').length >= 20, 'OIDC nonce missing');
 
-  await page.fill('#username', KEYCLOAK_USER);
-  await page.fill('#password', KEYCLOAK_PASSWORD);
-  await page.click('#kc-login');
+  await page.fill('#username', E2E_USER);
+  await page.fill('#password', E2E_PASSWORD);
+  await page.click(IDP.submitSelector);
 
-  // Keycloak redirects cross-site (http://localhost:8080 -> https://127.0.0.1:5001/bff/callback).
+  // The IdP redirects cross-site (http://localhost -> https://127.0.0.1:5001/bff/callback).
   // The SameSite=Strict trampoline completes POST /bff/callback/complete and returns to /recruit.
   await page.waitForURL((u) => u.origin === BFF_ORIGIN && u.pathname === '/recruit', { timeout: 20_000 });
   await page.waitForLoadState('networkidle');
@@ -269,7 +315,7 @@ try {
   });
   assert(assetsRes.status === 200, `/api/ops/assets expected 200, got ${assetsRes.status}`);
   assert(assetsRes.body.actorType === 'authenticated', `Expected authenticated actorType, got ${JSON.stringify(assetsRes.body)}`);
-  assert(typeof assetsRes.body.ownerSub === 'string' && assetsRes.body.ownerSub.length > 0, 'Missing verified Keycloak sub claim');
+  assert(typeof assetsRes.body.ownerSub === 'string' && assetsRes.body.ownerSub.length > 0, `Missing verified ${IDP.label} sub claim`);
   assert(
     Array.isArray(assetsRes.body.assets) &&
       assetsRes.body.assets.length === 2 &&
@@ -316,16 +362,19 @@ try {
   // Keycloak 26 either redirects straight to /signed-out (with refresh token revoked + logout_hint)
   // or shows a #kc-logout confirmation button when id_token_hint is omitted.
   const signedOutUrl = (u) => u.origin === BFF_ORIGIN && u.pathname === '/signed-out';
-  const kcLogoutButton = page.locator('#kc-logout');
   const signedOutPromise = page.waitForURL(signedOutUrl, { timeout: 15_000 }).then(() => 'signed-out');
-  const confirmPromise = kcLogoutButton.waitFor({ state: 'visible', timeout: 15_000 }).then(() => 'kc-confirm');
   signedOutPromise.catch(() => {});
-  confirmPromise.catch(() => {});
-
-  const outcome = await Promise.race([signedOutPromise, confirmPromise]);
-  if (outcome === 'kc-confirm') {
-    await kcLogoutButton.click();
-    await page.waitForURL(signedOutUrl, { timeout: 15_000 });
+  if (IDP.logoutConfirmSelector) {
+    const confirmButton = page.locator(IDP.logoutConfirmSelector);
+    const confirmPromise = confirmButton.waitFor({ state: 'visible', timeout: 15_000 }).then(() => 'confirm');
+    confirmPromise.catch(() => {});
+    const outcome = await Promise.race([signedOutPromise, confirmPromise]);
+    if (outcome === 'confirm') {
+      await confirmButton.click();
+      await page.waitForURL(signedOutUrl, { timeout: 15_000 });
+    }
+  } else {
+    await signedOutPromise;
   }
   await page.waitForLoadState('networkidle');
 
@@ -351,13 +400,14 @@ try {
 
   const postLogoutViolations = await page.evaluate(() => window.__cspViolations ?? []);
   cspViolations.push(...postLogoutViolations);
-  assert(cspViolations.length === 0, `CSP violations detected during Keycloak E2E flow: ${JSON.stringify(cspViolations)}`);
+  assert(cspViolations.length === 0, `CSP violations detected during ${IDP.label} E2E flow: ${JSON.stringify(cspViolations)}`);
 
   console.log(
-    `Keycloak E2E auth test PASSED: anonymous -> lazy guest -> cross-site SameSite=Strict PKCE login (${assetsRes.body.ownerSub}) -> rotated session -> downstream private assets -> zero-token isolation -> zero-id_token_hint logout.`,
+    `${IDP.label} E2E auth test PASSED: anonymous -> lazy guest -> cross-site SameSite=Strict PKCE login (${assetsRes.body.ownerSub}) -> rotated session -> downstream private assets -> zero-token isolation -> zero-id_token_hint logout.`,
   );
 } catch (err) {
-  console.error('Keycloak E2E auth test FAILED:', err);
+  console.error(`${IDP.label} E2E auth test FAILED:`, err);
+  if (idpLogs.length > 0) console.error('\n--- DevIdp logs ---\n' + idpLogs.slice(-40).join('\n'));
   if (bffLogs.length > 0) console.error('\n--- BffHost logs ---\n' + bffLogs.slice(-40).join('\n'));
   if (apiLogs.length > 0) console.error('\n--- SampleDownstreamApi logs ---\n' + apiLogs.slice(-40).join('\n'));
   process.exitCode = 1;
@@ -367,4 +417,5 @@ try {
   }
   bffProc.kill('SIGTERM');
   apiProc.kill('SIGTERM');
+  idpProc?.kill('SIGTERM');
 }

@@ -1,42 +1,54 @@
-name: BFF Auth E2E (Keycloak)
+name: BFF Auth E2E
+
+# Pull requests and pushes run the end-to-end auth flow against the DevIdp (OpenIddict, no Docker).
+# Keycloak runs nightly and on demand: a third-party IdP catches interop bugs that a provider we
+# configure ourselves could share with the BFF and hide.
 
 on:
   pull_request:
     branches: [main]
     paths:
-      - 'bff/src/StrictBff.AspNetCore/**'
-      - 'bff/src/BffHost/**'
-      - 'bff/src/SampleDownstreamApi/**'
+      - 'bff/src/**'
       - 'bff/keycloak/**'
       - 'bff/docker-compose.yml'
-      - 'bff/scripts/e2e-keycloak-auth.mjs'
+      - 'bff/scripts/e2e-auth.mjs'
       - 'libs/bff-auth/**'
       - '.github/workflows/bff-auth-e2e.yml'
   push:
     branches: [main]
     paths:
-      - 'bff/src/StrictBff.AspNetCore/**'
-      - 'bff/src/BffHost/**'
-      - 'bff/src/SampleDownstreamApi/**'
+      - 'bff/src/**'
       - 'bff/keycloak/**'
       - 'bff/docker-compose.yml'
-      - 'bff/scripts/e2e-keycloak-auth.mjs'
+      - 'bff/scripts/e2e-auth.mjs'
       - 'libs/bff-auth/**'
       - '.github/workflows/bff-auth-e2e.yml'
+  schedule:
+    - cron: '17 4 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  keycloak-auth-e2e:
-    name: Real Keycloak OIDC PKCE & Strict Cookie E2E
+  auth-e2e:
+    name: OIDC PKCE & Strict Cookie E2E (${{ matrix.idp }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        idp: [devidp, keycloak]
+        is-full-run:
+          - ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        exclude:
+          - idp: keycloak
+            is-full-run: false
     steps:
       - uses: actions/checkout@v4
 
       - name: Start Keycloak with bff-dev realm
+        if: matrix.idp == 'keycloak'
         run: docker compose -f bff/docker-compose.yml up -d keycloak
 
       - uses: actions/setup-dotnet@v4
@@ -64,13 +76,15 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Run real Keycloak E2E authentication flow
-        run: node bff/scripts/e2e-keycloak-auth.mjs
+      - name: Run E2E authentication flow
+        env:
+          E2E_IDP: ${{ matrix.idp }}
+        run: node bff/scripts/e2e-auth.mjs
 
       - name: Dump Keycloak logs on failure
-        if: failure()
+        if: failure() && matrix.idp == 'keycloak'
         run: docker compose -f bff/docker-compose.yml logs --tail=100 keycloak
 
       - name: Tear down Keycloak
-        if: always()
+        if: always() && matrix.idp == 'keycloak'
         run: docker compose -f bff/docker-compose.yml down -v
