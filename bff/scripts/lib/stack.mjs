@@ -206,6 +206,33 @@ export async function withStack(options, fn) {
   }
 }
 
+/** The session kind the BFF reports for this page's cookies: 'anonymous', 'guest' or 'authenticated'. */
+export async function sessionKind(page) {
+  return page.evaluate(async () => {
+    const res = await fetch('/bff/session', { headers: { 'X-CSRF': '1' } });
+    return res.ok ? (await res.json()).kind : `http-${res.status}`;
+  });
+}
+
+async function expectSession(page, expected, how) {
+  const kind = await sessionKind(page);
+  if (kind !== expected) throw new Error(`${how} finished but the BFF reports a '${kind}' session, not '${expected}'. Every route would bounce to /sign-in and render cleanly, so the gate stops here.`);
+}
+
+/**
+ * Throws unless the page landed on `/${route}`. A guard that bounces to /sign-in renders a perfectly
+ * clean page, so a gate that does not check where it is would pass on the wrong screen.
+ */
+export function assertOnRoute(page, route) {
+  const here = new URL(page.url()).pathname;
+  if (here === '/' + route) return;
+  throw new Error(
+    here === '/sign-in'
+      ? `/${route} redirected to /sign-in: the signed-in or guest session was lost, so this gate rendered the sign-in page instead of the route.`
+      : `Asked for /${route} but the browser is on ${here}.`,
+  );
+}
+
 /** Drives the real identity provider's login form (DevIdp or Keycloak). */
 export async function signIn(page, { bffOrigin, user = DEFAULT_USER, password = DEFAULT_PASSWORD, returnUrl = '/' }) {
   const origin = new URL(bffOrigin).origin;
@@ -215,8 +242,13 @@ export async function signIn(page, { bffOrigin, user = DEFAULT_USER, password = 
   await page.fill('#username', user);
   await page.fill('#password', password);
   await page.click('#devidp-login, #kc-login');
-  await page.waitForURL((u) => u.origin === origin && !u.pathname.startsWith('/bff/') && u.pathname !== '/sign-in', { timeout: 20_000 });
+  try {
+    await page.waitForURL((u) => u.origin === origin && !u.pathname.startsWith('/bff/') && u.pathname !== '/sign-in', { timeout: 20_000 });
+  } catch {
+    throw new Error(`Sign-in as '${user}' did not complete: the browser is still on ${page.url()}. Check the user name and password (E2E_USER, E2E_PASSWORD).`);
+  }
   await page.waitForLoadState('networkidle');
+  await expectSession(page, 'authenticated', 'Sign-in');
 }
 
 /** Starts a guest session the way a visitor does: the sign-in page's Continue as Guest button. */
@@ -226,6 +258,7 @@ export async function continueAsGuest(page, { bffOrigin, returnUrl = '/' }) {
   await page.getByRole('button', { name: 'Continue as Guest' }).click();
   await page.waitForURL((u) => u.origin === origin && u.pathname !== '/sign-in', { timeout: 15_000 });
   await page.waitForLoadState('networkidle');
+  await expectSession(page, 'guest', 'Continue as Guest');
 }
 
 /**
@@ -273,10 +306,10 @@ const OPENS_A_RECORD = /^(edit|open|view|details?)\b/i;
  * Fills each parameterized path by visiting the plain routes and following the first link that
  * matches it (a list row linking to its detail page), or, when rows are buttons, by clicking the first
  * few controls named Edit, Open, View or Details and reading where the router lands. One that no page
- * leads to is dropped.
+ * leads to is an error (the data is seeded), unless `allowUnresolved`.
  * `page` must already be able to open every route (signed in).
  */
-export async function resolveRoutes(page, origin, routes, { log = () => {} } = {}) {
+export async function resolveRoutes(page, origin, routes, { log = () => {}, allowUnresolved = false } = {}) {
   const concrete = new Map();
   const params = routes.filter((r) => r.path.includes(':'));
   const found = new Map();
@@ -309,7 +342,13 @@ export async function resolveRoutes(page, origin, routes, { log = () => {} } = {
   }
   for (const param of params) {
     if (found.has(param.path)) concrete.set(param.path, found.get(param.path));
-    else log(`No page links to ${param.path}; skipping it (the list it hangs off may be empty).`);
+    else if (allowUnresolved) log(`No page leads to ${param.path}; skipping it.`);
+    else {
+      throw new Error(
+        `No page leads to ${param.path}. The data is seeded, so a list row should open it by link or by a button named Edit, Open, View or Details. ` +
+          `If the control was renamed, rename it back or extend OPENS_A_RECORD in bff/scripts/lib/stack.mjs; to skip the route on purpose, pass --route for the routes you want.`,
+      );
+    }
   }
   return routes.flatMap((r) => {
     if (!r.path.includes(':')) return [{ path: r.path, pattern: r.path, guard: r.guard, parameterized: false }];

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { appRoutes, resolveRoutes, startStack, httpStatus, UI_XHR, STACK_PORTS, DIST_DIR } from './stack.mjs';
+import { appRoutes, resolveRoutes, startStack, httpStatus, assertOnRoute, UI_XHR, STACK_PORTS, DIST_DIR } from './stack.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/app.routes.fixture.ts', import.meta.url));
 
@@ -50,7 +50,7 @@ test('resolveRoutes follows the first link on a visited page to fill a parameter
       { path: 'list', guard: 'none' },
       { path: 'ledger/:id', guard: 'guest' },
       { path: 'orphan/:id', guard: 'auth' },
-    ]);
+    ], { allowUnresolved: true });
     assert.deepEqual(resolved, [
       { path: 'list', pattern: 'list', guard: 'none', parameterized: false },
       { path: 'ledger/42', pattern: 'ledger/:id', guard: 'guest', parameterized: true },
@@ -59,6 +59,27 @@ test('resolveRoutes follows the first link on a visited page to fill a parameter
     await browser.close();
     await new Promise((r) => server.close(r));
   }
+});
+
+test('resolveRoutes fails by default when a parameterized route resolves to nothing', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<p>no links</p>');
+    await assert.rejects(
+      resolveRoutes(page, 'about:blank', [{ path: 'orphan/:id', guard: 'auth' }]),
+      /No page leads to orphan\/:id/,
+    );
+  } finally {
+    await browser.close();
+  }
+});
+
+test('assertOnRoute names a lost sign-in when a guard bounced the page', () => {
+  const page = (url) => ({ url: () => url });
+  assertOnRoute(page('https://x/roster'), 'roster');
+  assert.throws(() => assertOnRoute(page('https://x/sign-in?returnUrl=%2Froster'), 'roster'), /session was lost/);
+  assert.throws(() => assertOnRoute(page('https://x/home'), 'roster'), /browser is on \/home/);
 });
 
 test('resolveRoutes clicks a control that opens a record when the row carries no link', async () => {

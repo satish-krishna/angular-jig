@@ -42,11 +42,14 @@ import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromium, openContext } from '../playwright/serve-and-visit.mjs';
-import { withStack, discoverRoutes, passesFor } from '../../bff/scripts/lib/stack.mjs';
+import { withStack, discoverRoutes, passesFor, assertOnRoute } from '../../bff/scripts/lib/stack.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(here, '..', '..');
-const DIST = join(ROOT, 'dist', 'angular-jig', 'browser');
+// Its own output path, so the other gates, which test the production build in dist/angular-jig, never
+// pick up this unminified one.
+const BOOT_OUT = join(ROOT, 'dist', 'boot-check');
+const DIST = join(BOOT_OUT, 'browser');
 
 // Noise that is not an application fault. Kept deliberately short: a gate that
 // filters aggressively stops being a gate. Anything not listed here fails.
@@ -77,6 +80,8 @@ export async function bootErrorsForRoute(browser, origin, route, { viewport = 12
     // Angular bootstraps and renders asynchronously; a DI failure in a routed
     // component surfaces after navigation settles, not during it.
     await page.waitForTimeout(400);
+    // A guard that bounces to /sign-in renders a clean page; without this the gate would pass on it.
+    assertOnRoute(page, route);
 
     // A LOAD-time sweep alone is not enough, and the capstone proved it. The
     // NG0201 dialog fault hides behind `@if (vm.showRetireDialog())`: the
@@ -181,7 +186,7 @@ async function cli() {
   // same failure reads "No provider found for BrnDialogRef", which points
   // straight at the fix. The responsive gate keeps the production build, since
   // layout geometry does not care about symbol names.
-  execFileSync('npm run build -- --configuration development', { cwd: ROOT, stdio: 'inherit', shell: true });
+  execFileSync(`npm run build -- --configuration development --output-path "${BOOT_OUT}"`, { cwd: ROOT, stdio: 'inherit', shell: true });
   const browser = await launchChromium();
   try {
     await withStack({ dist: DIST, seed: true }, async (stack) => {

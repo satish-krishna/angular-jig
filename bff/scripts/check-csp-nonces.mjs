@@ -7,7 +7,7 @@
 // first link to it. Run `npm run build` and `dotnet build bff/BffHost.sln -c Release` first.
 
 import { chromium } from 'playwright';
-import { withStack, discoverRoutes, signIn, DIST_DIR } from './lib/stack.mjs';
+import { withStack, discoverRoutes, signIn, assertOnRoute, DIST_DIR } from './lib/stack.mjs';
 
 const browser = await chromium.launch();
 try {
@@ -43,6 +43,7 @@ try {
     for (const route of routes) {
       const response = await page.goto(`${stack.bffOrigin}${route}`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(300);
+      assertOnRoute(page, route.slice(1));
 
       const csp = response.headers()['content-security-policy'] ?? '';
       if (/(default-src|script-src|script-src-elem|script-src-attr|style-src-elem)[^;]*unsafe-inline|unsafe-eval/i.test(csp)) {

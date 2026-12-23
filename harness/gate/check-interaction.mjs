@@ -45,7 +45,7 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { launchChromium, openContext } from '../playwright/serve-and-visit.mjs';
-import { withStack, discoverRoutes, passesFor } from '../../bff/scripts/lib/stack.mjs';
+import { withStack, discoverRoutes, passesFor, assertOnRoute } from '../../bff/scripts/lib/stack.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DIST = join(ROOT, 'dist', 'angular-jig', 'browser');
@@ -81,6 +81,12 @@ async function checkRoute(page, origin, route, pass) {
   try {
     await page.goto(url, { waitUntil: 'networkidle' });
     await page.waitForTimeout(250);
+    try {
+      assertOnRoute(page, route);
+    } catch (e) {
+      findings.push({ pass, route, kind: 'route', detail: e.message });
+      return;
+    }
 
     for (const kind of TRIGGERS) {
       const triggers = page.locator(kind.trigger);
@@ -179,6 +185,10 @@ try {
   });
 } finally {
   await browser.close();
+}
+
+if (checks.length === 0) {
+  findings.push({ pass: 'all', route: '*', kind: 'coverage', detail: 'no overlay was exercised on any route, so this run proved nothing; the pages rendered without a dialog or select trigger (or never rendered the real screen)' });
 }
 
 const tally = { totals: { overlaysExercised: checks.length, failures: findings.length }, findings };
