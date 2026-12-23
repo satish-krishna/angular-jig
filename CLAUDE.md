@@ -6,7 +6,7 @@ angular-jig is a reusable application template: the owner starts every new appli
 
 - One command must run the whole stack for real (SPA, BFF, local identity provider, sample API), with no Docker and no faked sign-in.
 - Every auth flow (sign-in, guest, guest-to-authenticated upgrade, sign-out, data through the BFF) must run in the app itself, not only in tests.
-- Sample code (heroes, `SampleDownstreamApi`, sample BFF routes) must be removable without breaking auth wiring, gates or the build. Never couple infrastructure to a sample.
+- Sample code (heroes, sample BFF routes) must be removable without breaking auth wiring, gates or the build. Never couple infrastructure to a sample.
 
 The BFF lives in `bff/` and has its own [bff/CLAUDE.md](bff/CLAUDE.md): its invariants, test-first method and done-means checks. Read it before changing anything under `bff/` or `libs/bff-auth/`. `node bff/scripts/dev-stack.mjs` runs the whole stack.
 

@@ -16,7 +16,7 @@ namespace BffHost.Tests;
 [Trait("Category", "SecurityInvariant")]
 public sealed class GuestAppTokenTests : IAsyncLifetime
 {
-    private const string NotesKey = "guest-notes";
+    private const string NotesKey = "guest-drafts";
 
     private DownstreamEchoServer _downstream = null!;
 

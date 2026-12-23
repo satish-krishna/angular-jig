@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs the whole application locally for real, with one command and no Docker:
 //   DevIdp               http://localhost:5100   OpenID Connect provider (OpenIddict, test users)
-//   SampleDownstreamApi  http://localhost:5002   the downstream API the BFF proxies to
+//   AppApi  http://localhost:5002   the downstream API the BFF proxies to
 //   BffHost              https://localhost:5001  the BFF; open this one in the browser
 //   ng serve             http://localhost:4200   the SPA, reached through the BFF, never directly
 //
@@ -111,7 +111,7 @@ try {
   start(
     'api',
     'dotnet',
-    ['run', '--project', join(ROOT, 'bff', 'src', 'SampleDownstreamApi'), '--', '--urls', API],
+    ['run', '--project', join(ROOT, 'bff', 'src', 'AppApi'), '--', '--urls', API],
     {
       env: { ...devEnv, Auth__IdpAuthority: IDP, Auth__RequireHttpsMetadata: 'false' },
     },
@@ -133,7 +133,7 @@ try {
     },
   );
 
-  await waitFor(`${API}/api/public/ping`, 'SampleDownstreamApi');
+  await waitFor(`${API}/api/public/ping`, 'AppApi');
   await waitFor(SPA, 'ng serve');
   await waitFor(`${BFF}/bff/session`, 'BffHost');
   console.log(`\nReady. Open ${BFF} and sign in as commander / hero123 (or operator / hero123).\n`);

@@ -21,8 +21,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\BffHost\BffHost.csproj" />
     <ProjectReference Include="..\..\src\DevIdp\DevIdp.csproj" />
-    <!-- Aliased: like BffHost, SampleDownstreamApi is a top-level-statement app with its own Program class. -->
-    <ProjectReference Include="..\..\src\SampleDownstreamApi\SampleDownstreamApi.csproj" Aliases="SampleApi" />
+    <!-- Aliased: like BffHost, AppApi is a top-level-statement app with its own Program class. -->
+    <ProjectReference Include="..\..\src\AppApi\AppApi.csproj" Aliases="AppApi" />
   </ItemGroup>
 
 </Project>

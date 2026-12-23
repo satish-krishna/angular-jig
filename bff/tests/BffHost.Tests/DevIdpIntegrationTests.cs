@@ -61,8 +61,8 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
         }));
 
         Assert.True(res.StatusCode == HttpStatusCode.OK, await res.Content.ReadAsStringAsync());
-        var token = ReadJwt((await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("access_token").GetString()!);
-        // RFC 9068: with no user involved, the subject is the client itself. SampleDownstreamApi relies on it.
+        var token = DevIdpFlows.ReadJwt((await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("access_token").GetString()!);
+        // RFC 9068: with no user involved, the subject is the client itself. AppApi relies on it.
         Assert.Equal(InProcessOidcHandler.ClientId, token.Subject);
         Assert.Equal(InProcessOidcHandler.ClientId, token.Claims.Single(c => c.Type == "azp").Value);
         Assert.Contains("angular-jig-downstream-api", token.Audiences);
@@ -89,7 +89,7 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
         using var bff = CreateBff();
         using var client = bff.CreateHttpsClient();
 
-        var cookie = await LoginThroughDevIdpAsync(client, "commander", "hero123");
+        var cookie = await DevIdpFlows.LoginThroughDevIdpAsync(_idp, client, "commander", "hero123");
 
         using var sessionRes = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={cookie}"]));
         var session = await sessionRes.Content.ReadFromJsonAsync<SessionResponseDto>();
@@ -100,7 +100,7 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
         using var apiRes = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
         Assert.Equal(HttpStatusCode.OK, apiRes.StatusCode);
         var bearer = (await apiRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("authorization").GetString()!;
-        var accessToken = ReadJwt(bearer["Bearer ".Length..]);
+        var accessToken = DevIdpFlows.ReadJwt(bearer["Bearer ".Length..]);
         Assert.Equal(DevIdpTestFactory.Issuer, accessToken.Issuer);
         Assert.Equal("dev-user-commander", accessToken.Subject);
         Assert.Contains("angular-jig-downstream-api", accessToken.Audiences);
@@ -113,7 +113,7 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
     {
         using var bff = CreateBff();
         using var client = bff.CreateHttpsClient();
-        var cookie = await LoginThroughDevIdpAsync(client, "operator", "hero123");
+        var cookie = await DevIdpFlows.LoginThroughDevIdpAsync(_idp, client, "operator", "hero123");
 
         using var first = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
         var firstToken = (await first.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("authorization").GetString();
@@ -143,7 +143,7 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
             {
                 ["username"] = "commander",
                 ["password"] = "wrong",
-                ["returnUrl"] = ReturnUrlFrom(authorizeRes.Headers.Location!),
+                ["returnUrl"] = DevIdpFlows.ReturnUrlFrom(authorizeRes.Headers.Location!),
             }));
 
         Assert.Equal(HttpStatusCode.Unauthorized, formRes.StatusCode);
@@ -158,145 +158,10 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
         Assert.Contains("Development", error.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task SampleApi_ServesUserAndAppTokens_AndRefusesTheAppTokenOnUserEndpoints()
-    {
-        using var bff = CreateBff();
-        using var client = bff.CreateHttpsClient();
-
-        // The tokens the BFF actually forwards: a guest call carries the app token, a signed-in call the user's.
-        using var guestRes = await client.SendAsync(CreateUiPost("/bff/guest"));
-        var guest = ExtractCookieValue(guestRes, "__Host-Http-bff_session");
-        var appToken = await ForwardedBearerAsync(client, guest);
-        var userToken = await ForwardedBearerAsync(client, await LoginThroughDevIdpAsync(client, "commander", "hero123"));
-
-        using var api = new SampleApiTestFactory(_idp);
-        using var apiClient = api.CreateClient();
-
-        using (var appSecrets = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/admin/secrets", appToken)))
-        {
-            Assert.Equal(HttpStatusCode.Forbidden, appSecrets.StatusCode);
-        }
-
-        using (var userSecrets = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/admin/secrets", userToken)))
-        {
-            Assert.Equal(HttpStatusCode.OK, userSecrets.StatusCode);
-        }
-
-        using (var appAssets = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/ops/assets", appToken)))
-        {
-            Assert.Equal(HttpStatusCode.OK, appAssets.StatusCode);
-            var body = await appAssets.Content.ReadFromJsonAsync<JsonElement>();
-            Assert.Equal("application", body.GetProperty("actorType").GetString());
-            Assert.Equal(JsonValueKind.Null, body.GetProperty("ownerSub").ValueKind);
-            Assert.All(body.GetProperty("assets").EnumerateArray(), a => Assert.Equal("public", a.GetProperty("scope").GetString()));
-        }
-
-        using (var appProfile = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/ops/profile", appToken)))
-        {
-            var body = await appProfile.Content.ReadFromJsonAsync<JsonElement>();
-            Assert.Equal(JsonValueKind.Null, body.GetProperty("subject").ValueKind);
-        }
-
-        using (var userAssets = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/ops/assets", userToken)))
-        {
-            var body = await userAssets.Content.ReadFromJsonAsync<JsonElement>();
-            Assert.Equal("dev-user-commander", body.GetProperty("ownerSub").GetString());
-            Assert.All(body.GetProperty("assets").EnumerateArray(), a => Assert.Equal("private", a.GetProperty("scope").GetString()));
-        }
-    }
-
-    [Fact]
-    public async Task SampleApi_RefusesTheAppToken_EvenWhenTheIdpGrantsItTheCommanderRole()
-    {
-        // IdPs can assign roles to a service account; the user-only check must not lean on the role.
-        using var idp = new DevIdpTestFactory(extraConfig: new Dictionary<string, string?>
-        {
-            ["DevIdp:Clients:0:ServiceAccountRoles:0"] = "commander",
-        });
-        using var browser = idp.CreateBrowserClient();
-        using var tokenRes = await browser.PostAsync("connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["grant_type"] = "client_credentials",
-            ["client_id"] = InProcessOidcHandler.ClientId,
-            ["client_secret"] = InProcessOidcHandler.ClientSecret,
-        }));
-        Assert.True(tokenRes.StatusCode == HttpStatusCode.OK, await tokenRes.Content.ReadAsStringAsync());
-        var appToken = (await tokenRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("access_token").GetString()!;
-        Assert.Contains(ReadJwt(appToken).Claims, c => c.Type == "roles" && c.Value == "commander");
-
-        using var api = new SampleApiTestFactory(idp);
-        using var apiClient = api.CreateClient();
-        using var secrets = await apiClient.SendAsync(Bearer(HttpMethod.Get, "/api/admin/secrets", appToken));
-
-        Assert.Equal(HttpStatusCode.Forbidden, secrets.StatusCode);
-    }
-
-    private static async Task<string> ForwardedBearerAsync(HttpClient bffClient, string sessionCookie)
-    {
-        using var res = await bffClient.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={sessionCookie}"]));
-        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        var bearer = (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("authorization").GetString()!;
-        return bearer["Bearer ".Length..];
-    }
-
-    private static HttpRequestMessage Bearer(HttpMethod method, string path, string token)
-    {
-        var req = new HttpRequestMessage(method, path);
-        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-        return req;
-    }
-
     private BffTestAppFactory CreateBff() => new(
         _downstream.BaseUrl,
         extraConfig: new Dictionary<string, string?> { ["Bff:Oidc:Authority"] = DevIdpTestFactory.Issuer },
         idpBackchannelHandler: _idp.CreateBackchannelHandler);
-
-    /// <summary>Drives the browser leg: BFF login, DevIdp authorize, sign-in form, back to the BFF callback.</summary>
-    private async Task<string> LoginThroughDevIdpAsync(HttpClient bffClient, string username, string password)
-    {
-        using var browser = _idp.CreateBrowserClient();
-
-        using var loginRes = await bffClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
-        Assert.Equal(HttpStatusCode.Redirect, loginRes.StatusCode);
-        var authorizeUri = loginRes.Headers.Location!;
-        Assert.StartsWith(DevIdpTestFactory.Issuer, authorizeUri.ToString(), StringComparison.Ordinal);
-        var tx = ExtractTxCookie(loginRes);
-
-        using var authorizeRes = await browser.GetAsync(authorizeUri);
-        Assert.True(authorizeRes.StatusCode == HttpStatusCode.Redirect, $"{authorizeUri}\n{await authorizeRes.Content.ReadAsStringAsync()}");
-
-        using var formRes = await browser.PostAsync(
-            "account/login",
-            new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["username"] = username,
-                ["password"] = password,
-                ["returnUrl"] = ReturnUrlFrom(authorizeRes.Headers.Location!),
-            }));
-        Assert.Equal(HttpStatusCode.Redirect, formRes.StatusCode);
-
-        using var codeRes = await browser.GetAsync(formRes.Headers.Location);
-        Assert.Equal(HttpStatusCode.Redirect, codeRes.StatusCode);
-        var callback = codeRes.Headers.Location!;
-        Assert.StartsWith("https://app.test/bff/callback", callback.ToString(), StringComparison.Ordinal);
-
-        var query = QueryHelpers.ParseQuery(callback.Query);
-        using var completeRes = await bffClient.SendAsync(CreateUiPost(
-            "/bff/callback/complete",
-            new CallbackCompleteRequest(query["code"], query["state"], null, null, query["iss"]),
-            cookies: [$"{tx.Name}={tx.Value}"]));
-        Assert.Equal(HttpStatusCode.OK, completeRes.StatusCode);
-        return ExtractCookieValue(completeRes, "__Host-Http-bff_session");
-    }
-
-    private static string ReturnUrlFrom(Uri loginRedirect)
-    {
-        var query = QueryHelpers.ParseQuery(new Uri(new Uri(DevIdpTestFactory.Issuer), loginRedirect).Query);
-        return query["ReturnUrl"].ToString();
-    }
-
-    private static JwtSecurityToken ReadJwt(string token) => new JwtSecurityTokenHandler().ReadJwtToken(token);
 
     private static IEnumerable<string?> Strings(JsonElement element, string property) =>
         element.GetProperty(property).EnumerateArray().Select(e => e.GetString());

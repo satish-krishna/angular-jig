@@ -7,7 +7,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BffHost", "src\BffHost\BffHost.csproj", "{F1AF2634-D529-4E8B-BB5E-01CA4CCF5B82}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SampleDownstreamApi", "src\SampleDownstreamApi\SampleDownstreamApi.csproj", "{31FF19BD-33FE-4A1A-918D-4E3EDE4FB0F7}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AppApi", "src\AppApi\AppApi.csproj", "{31FF19BD-33FE-4A1A-918D-4E3EDE4FB0F7}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
 EndProject

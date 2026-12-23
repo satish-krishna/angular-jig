@@ -17,9 +17,9 @@ Each of these is tested. If a change needs one of them to move, say so and stop;
 ## Working method
 
 - Test first. Write the failing test, run it, watch it fail for the reason you expect, then change the code. A test written after the code proves nothing until you have broken the code once and watched the test go red.
-- Prefer a test that crosses the real seam: the BFF against DevIdp (`DevIdpTestFactory`), real tokens presented to `SampleDownstreamApi` (`SampleApiTestFactory`), or the browser (`scripts/e2e-auth.mjs`). The hand-written fake IdP (`InProcessOidcHandler`) is for failure injection, not for proving protocol behavior.
+- Prefer a test that crosses the real seam: the BFF against DevIdp (`DevIdpTestFactory`), real tokens presented to `AppApi` (`AppApiTestFactory`), or the browser (`scripts/e2e-auth.mjs`). The hand-written fake IdP (`InProcessOidcHandler`) is for failure injection, not for proving protocol behavior.
 - `BffTestAppFactory` runs in `Production` by default and removes `appsettings.json`, so a test states every setting it depends on.
-- Sample code (`SampleDownstreamApi`, the sample `ApiRoutes`, the `guest-notes` key) must stay removable. Never make the library or `BffHost` depend on it.
+- Sample code (the sample `ApiRoutes`, the `guest-drafts` key) must stay removable. `AppApi` itself is the permanent API, not a sample. Never make the library or `BffHost` depend on a sample.
 
 ## Done means
 

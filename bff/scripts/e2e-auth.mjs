@@ -17,7 +17,7 @@ import { chromium } from 'playwright';
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const DIST = join(ROOT, 'dist', 'angular-jig', 'browser');
 const BFF_DLL = join(ROOT, 'bff', 'src', 'BffHost', 'bin', 'Release', 'net10.0', 'BffHost.dll');
-const API_DLL = join(ROOT, 'bff', 'src', 'SampleDownstreamApi', 'bin', 'Release', 'net10.0', 'SampleDownstreamApi.dll');
+const API_DLL = join(ROOT, 'bff', 'src', 'AppApi', 'bin', 'Release', 'net10.0', 'AppApi.dll');
 
 const DEVIDP_DLL = join(ROOT, 'bff', 'src', 'DevIdp', 'bin', 'Release', 'net10.0', 'DevIdp.dll');
 
@@ -61,7 +61,7 @@ function assert(condition, message) {
 for (const [label, path] of [
   ['built SPA', join(DIST, 'index.html')],
   ['BffHost.dll', BFF_DLL],
-  ['SampleDownstreamApi.dll', API_DLL],
+  ['AppApi.dll', API_DLL],
   ...(IDP_KIND === 'devidp' ? [['DevIdp.dll', DEVIDP_DLL]] : []),
 ]) {
   if (!existsSync(path)) {
@@ -134,7 +134,7 @@ try {
 console.log(`${IDP.label} discovery ready at ${IDP_AUTHORITY}`);
 
 const apiProc = spawn('dotnet', [API_DLL, '--urls', API_ORIGIN], {
-  cwd: join(ROOT, 'bff', 'src', 'SampleDownstreamApi'),
+  cwd: join(ROOT, 'bff', 'src', 'AppApi'),
   env: {
     ...process.env,
     ASPNETCORE_ENVIRONMENT: 'Production',
@@ -195,9 +195,9 @@ async function assertNoBrowserTokens(page, stage) {
 let browser = null;
 
 try {
-  await waitForHttp(`${API_ORIGIN}/api/public/ping`, 'SampleDownstreamApi', 40, 250);
+  await waitForHttp(`${API_ORIGIN}/api/public/ping`, 'AppApi', 40, 250);
   await waitForHttps(`${BFF_ORIGIN}/sign-in`, 'BffHost', 40, 250);
-  console.log(`SampleDownstreamApi (${API_ORIGIN}) and BffHost (${BFF_ORIGIN}) are ready.`);
+  console.log(`AppApi (${API_ORIGIN}) and BffHost (${BFF_ORIGIN}) are ready.`);
 
   browser = await chromium.launch();
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
@@ -245,11 +245,11 @@ try {
   });
   assert(anonPing.status === 200 && anonPing.body.status === 'ok', `Public ping failed: ${JSON.stringify(anonPing)}`);
 
-  const anonAdmin = await page.evaluate(async () => {
-    const res = await fetch('/api/admin/secrets', { headers: { 'X-CSRF': '1' } });
+  const anonMe = await page.evaluate(async () => {
+    const res = await fetch('/api/me', { headers: { 'X-CSRF': '1' } });
     return res.status;
   });
-  assert(anonAdmin === 401, `Anonymous call to /api/admin/secrets expected 401, got ${anonAdmin}`);
+  assert(anonMe === 401, `Anonymous call to /api/me expected 401, got ${anonMe}`);
 
   // Phase 2: Protected route redirects to /sign-in?returnUrl=%2Frecruit (guest option hidden),
   // then Lazy Guest session creation via /sign-in?allowGuest=1&returnUrl=%2Fdashboard
@@ -287,36 +287,27 @@ try {
     `document.cookie must not be able to set __Host-Http-bff_session, found ${afterScriptWrite?.value}`,
   );
 
-  const guestAdminStatus = await page.evaluate(async () => {
-    const res = await fetch('/api/admin/secrets', { headers: { 'X-CSRF': '1' } });
-    return res.status;
-  });
-  assert(guestAdminStatus === 401, `Guest call to /api/admin/secrets expected 401, got ${guestAdminStatus}`);
-
-  // Guests belong to the BFF (ADR-0004): the API sees the BFF's client-credentials token and returns
-  // only what every guest may see. The guest's own data lives in its BFF session.
-  const guestAssets = await page.evaluate(async () => {
-    const res = await fetch('/api/ops/assets', { headers: { 'X-CSRF': '1' } });
+  // Guests belong to the BFF (ADR-0004): the API sees the BFF's client-credentials token, so the caller is
+  // the application and has no subject. The guest's own data lives in its BFF session.
+  const guestMe = await page.evaluate(async () => {
+    const res = await fetch('/api/me', { headers: { 'X-CSRF': '1' } });
     return { status: res.status, body: await res.json() };
   });
   assert(
-    guestAssets.status === 200 &&
-      guestAssets.body.actorType === 'application' &&
-      guestAssets.body.ownerSub === null &&
-      guestAssets.body.assets.every((a) => a.scope === 'public'),
-    `Guest /api/ops/assets expected public data for the app token, got ${JSON.stringify(guestAssets)}`,
+    guestMe.status === 200 && guestMe.body.actorType === 'application' && guestMe.body.subject === null,
+    `Guest /api/me expected the application actor without a subject, got ${JSON.stringify(guestMe)}`,
   );
 
-  const guestNotes = JSON.stringify(['saved as a guest']);
-  const notesWrite = await page.evaluate(async (value) => {
-    const res = await fetch('/bff/session/items/guest-notes', {
+  const guestDrafts = JSON.stringify(['saved as a guest']);
+  const draftsWrite = await page.evaluate(async (value) => {
+    const res = await fetch('/bff/session/items/guest-drafts', {
       method: 'PUT',
       headers: { 'X-CSRF': '1', 'Content-Type': 'application/json' },
       body: JSON.stringify({ value }),
     });
     return res.status;
-  }, guestNotes);
-  assert(notesWrite === 201, `Guest notes write expected 201, got ${notesWrite}`);
+  }, guestDrafts);
+  assert(draftsWrite === 201, `Guest drafts write expected 201, got ${draftsWrite}`);
 
   // Phase 3: Cross-site OIDC PKCE login & Guest -> Authenticated upgrade
   await page.goto(`${BFF_ORIGIN}/recruit`, { waitUntil: 'networkidle' });
@@ -354,44 +345,25 @@ try {
   await page.getByText('commander@heroops.local').waitFor({ timeout: 10_000 });
   await assertNoBrowserTokens(page, 'authenticated-session');
 
-  // The guest upgrade carried the guest's notes into the signed-in session.
-  const notesAfterSignIn = await page.evaluate(async () => {
-    const res = await fetch('/bff/session/items/guest-notes', { headers: { 'X-CSRF': '1' } });
+  // The guest upgrade carried the guest's drafts into the signed-in session.
+  const draftsAfterSignIn = await page.evaluate(async () => {
+    const res = await fetch('/bff/session/items/guest-drafts', { headers: { 'X-CSRF': '1' } });
     return { status: res.status, body: res.status === 200 ? await res.json() : null };
   });
   assert(
-    notesAfterSignIn.status === 200 && notesAfterSignIn.body.value === guestNotes,
-    `Guest notes must survive sign-in, got ${JSON.stringify(notesAfterSignIn)}`,
+    draftsAfterSignIn.status === 200 && draftsAfterSignIn.body.value === guestDrafts,
+    `Guest drafts must survive sign-in, got ${JSON.stringify(draftsAfterSignIn)}`,
   );
 
-  // Phase 4: Downstream user-claim forwarding via YARP & cookie stripping
-  const assetsRes = await page.evaluate(async () => {
-    const res = await fetch('/api/ops/assets', { headers: { 'X-CSRF': '1' } });
+  // Phase 4: the signed-in call carries the user's own token, so the API sees the user and their roles
+  const meRes = await page.evaluate(async () => {
+    const res = await fetch('/api/me', { headers: { 'X-CSRF': '1' } });
     return { status: res.status, body: await res.json() };
   });
-  assert(assetsRes.status === 200, `/api/ops/assets expected 200, got ${assetsRes.status}`);
-  assert(assetsRes.body.actorType === 'user', `Expected user actorType, got ${JSON.stringify(assetsRes.body)}`);
-  assert(typeof assetsRes.body.ownerSub === 'string' && assetsRes.body.ownerSub.length > 0, `Missing verified ${IDP.label} sub claim`);
-  assert(
-    Array.isArray(assetsRes.body.assets) &&
-      assetsRes.body.assets.length === 2 &&
-      assetsRes.body.assets.every((a) => a.owner === assetsRes.body.ownerSub && a.scope === 'private'),
-    `Expected private assets scoped to ownerSub, got ${JSON.stringify(assetsRes.body)}`,
-  );
-
-  const profileRes = await page.evaluate(async () => {
-    const res = await fetch('/api/ops/profile', { headers: { 'X-CSRF': '1' } });
-    return { status: res.status, body: await res.json() };
-  });
-  assert(profileRes.status === 200, `/api/ops/profile expected 200, got ${profileRes.status}`);
-  assert(profileRes.body.receivedCookieHeader === false, 'YARP must strip browser Cookie header before forwarding downstream');
-  assert(profileRes.body.subject === assetsRes.body.ownerSub, 'Profile sub must match assets ownerSub');
-
-  const adminRes = await page.evaluate(async () => {
-    const res = await fetch('/api/admin/secrets', { headers: { 'X-CSRF': '1' } });
-    return { status: res.status, body: await res.json() };
-  });
-  assert(adminRes.status === 200 && adminRes.body.clearance === 'omega', `Authenticated /api/admin/secrets failed: ${JSON.stringify(adminRes)}`);
+  assert(meRes.status === 200, `/api/me expected 200, got ${meRes.status}`);
+  assert(meRes.body.actorType === 'user', `Expected user actorType, got ${JSON.stringify(meRes.body)}`);
+  assert(typeof meRes.body.subject === 'string' && meRes.body.subject.length > 0, `Missing verified ${IDP.label} sub claim`);
+  assert(meRes.body.roles.includes('commander'), `Expected the commander role, got ${JSON.stringify(meRes.body)}`);
 
   // Deep-link reload persists strict session
   await page.goto(`${BFF_ORIGIN}/settings`, { waitUntil: 'networkidle' });
@@ -448,24 +420,24 @@ try {
   });
   assert(postLogoutSession.status === 200 && postLogoutSession.body.kind === 'anonymous', `Expected anonymous session after logout, got ${JSON.stringify(postLogoutSession)}`);
 
-  const postLogoutAdmin = await page.evaluate(async () => {
-    const res = await fetch('/api/admin/secrets', { headers: { 'X-CSRF': '1' } });
+  const postLogoutMe = await page.evaluate(async () => {
+    const res = await fetch('/api/me', { headers: { 'X-CSRF': '1' } });
     return res.status;
   });
-  assert(postLogoutAdmin === 401, `Post-logout /api/admin/secrets expected 401, got ${postLogoutAdmin}`);
+  assert(postLogoutMe === 401, `Post-logout /api/me expected 401, got ${postLogoutMe}`);
 
   const postLogoutViolations = await page.evaluate(() => window.__cspViolations ?? []);
   cspViolations.push(...postLogoutViolations);
   assert(cspViolations.length === 0, `CSP violations detected during ${IDP.label} E2E flow: ${JSON.stringify(cspViolations)}`);
 
   console.log(
-    `${IDP.label} E2E auth test PASSED: anonymous -> lazy guest (app token, session notes) -> cross-site SameSite=Strict PKCE login (${assetsRes.body.ownerSub}) -> rotated session with guest notes -> downstream private assets -> zero-token isolation -> zero-id_token_hint logout.`,
+    `${IDP.label} E2E auth test PASSED: anonymous -> lazy guest (app token, session drafts) -> cross-site SameSite=Strict PKCE login (${meRes.body.subject}) -> rotated session with guest drafts -> /api/me as the user -> zero-token isolation -> zero-id_token_hint logout.`,
   );
 } catch (err) {
   console.error(`${IDP.label} E2E auth test FAILED:`, err);
   if (idpLogs.length > 0) console.error('\n--- DevIdp logs ---\n' + idpLogs.slice(-40).join('\n'));
   if (bffLogs.length > 0) console.error('\n--- BffHost logs ---\n' + bffLogs.slice(-40).join('\n'));
-  if (apiLogs.length > 0) console.error('\n--- SampleDownstreamApi logs ---\n' + apiLogs.slice(-40).join('\n'));
+  if (apiLogs.length > 0) console.error('\n--- AppApi logs ---\n' + apiLogs.slice(-40).join('\n'));
   process.exitCode = 1;
 } finally {
   if (browser) {

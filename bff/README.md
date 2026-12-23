@@ -7,7 +7,7 @@ The Backend-for-Frontend that serves the Angular app on one HTTPS origin, runs e
 | `src/StrictBff.AspNetCore` | The library: sessions, OIDC, guest sessions, the route allowlist, the security middleware. Its [README](src/StrictBff.AspNetCore/README.md) is the configuration reference. |
 | `src/BffHost` | The host the app runs on: three lines of `Program.cs` plus `appsettings.json`. |
 | `src/DevIdp` | A local OpenID Connect provider (OpenIddict) for development, tests and CI. Refuses to start outside Development. |
-| `src/SampleDownstreamApi` | Sample API showing the two modes a downstream API serves. Delete it when you have a real API. |
+| `src/AppApi` | The application's own API: validates the BFF's tokens, serves `/api/me` and `/api/public/ping`, and shows the two modes a downstream API serves. Your endpoints go here. |
 | `tests/BffHost.Tests` | xUnit tests: security invariants, the route allowlist, refresh resilience, guest app tokens, and the BFF against DevIdp. |
 
 ## Run the whole stack
@@ -60,7 +60,7 @@ The browser scripts need `npm run build` and `dotnet build bff/BffHost.sln -c Re
 
 ## Remove the samples
 
-The library and `BffHost` do not depend on the samples. Three tools do, so removing `src/SampleDownstreamApi` today means changing them too: `scripts/dev-stack.mjs` and `scripts/e2e-auth.mjs` start it and call its routes, and `tests/BffHost.Tests` references it for `SampleApiTestFactory` and `SampleApi_ServesUserAndAppTokens_AndRefusesTheAppTokenOnUserEndpoints`. Then remove it from `BffHost.sln`, replace the four sample entries in `Bff:ApiRoutes`, and drop the `guest-notes` key under `Bff:SessionData:ClientAllowedKeys` if nothing uses it.
+The library and `BffHost` do not depend on the samples. `AppApi` is the permanent API and keeps only `/api/public/ping` and `/api/me`, so there is nothing in it to delete. The sample `Bff:ApiRoutes` and the `guest-drafts` key under `Bff:SessionData:ClientAllowedKeys` go when nothing uses them.
 
 ## Decisions
 

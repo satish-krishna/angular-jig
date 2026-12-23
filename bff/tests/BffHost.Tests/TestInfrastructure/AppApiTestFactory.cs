@@ -1,0 +1,69 @@
+extern alias AppApi;
+
+using AppApi::AppApi.Auth;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace BffHost.Tests.TestInfrastructure;
+
+/// <summary>
+/// Hosts the real AppApi in process, validating tokens against an in-process DevIdp. It also maps two
+/// endpoints that exist only in tests: <c>/api/test/admin</c> (a role check) and <c>/api/test/write</c>
+/// (the user-only <see cref="AppPolicies.WriteData"/> policy), so those rules stay tested without shipping.
+/// </summary>
+public sealed class AppApiTestFactory(DevIdpTestFactory idp, IReadOnlyDictionary<string, string?>? extraConfig = null)
+    : WebApplicationFactory<AppApi::AppApiProgram>
+{
+    public const string TestAdminPath = "/api/test/admin";
+    public const string TestWritePath = "/api/test/write";
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Development");
+        if (extraConfig is not null)
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(extraConfig));
+        }
+
+        builder.ConfigureTestServices(services =>
+        {
+            // Configure, not PostConfigure: JwtBearer builds its metadata manager in its own post-configure step.
+            services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+            {
+                options.Authority = DevIdpTestFactory.Issuer;
+                options.RequireHttpsMetadata = true;
+                options.BackchannelHttpHandler = idp.CreateBackchannelHandler();
+            });
+            services.AddAuthorizationBuilder()
+                .AddPolicy("TestCommanderOnly", policy => policy
+                    .RequireAuthenticatedUser()
+                    // The app check is not redundant with the role: an IdP can grant roles to a service account.
+                    .RequireAssertion(ctx => !Caller.IsApp(ctx.User))
+                    .RequireRole("commander"));
+            services.AddTransient<IStartupFilter, TestEndpointsStartupFilter>();
+        });
+    }
+
+    private sealed class TestEndpointsStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            // Registered ahead of the app's own pipeline, so it brings its own auth middleware.
+            app.UseRouting();
+            app.UseAuthentication();
+            app.UseAuthorization();
+            app.UseEndpoints(endpoints =>
+            {
+                endpoints.MapGet(TestAdminPath, () => Results.Ok(new { clearance = "omega" })).RequireAuthorization("TestCommanderOnly");
+                endpoints.MapPost(TestWritePath, () => Results.Ok(new { written = true })).RequireAuthorization(AppPolicies.WriteData);
+            });
+            next(app);
+        };
+    }
+}
