@@ -84,7 +84,6 @@ public sealed record BffSession(
     string? IdpSessionId,
     UserProfile? User,
     string? EncryptedTokens,
-    IReadOnlyDictionary<string, string> GuestData,
     bool HasWritten,
     DateTimeOffset CreatedAt,
     DateTimeOffset LastAccessedAt,
