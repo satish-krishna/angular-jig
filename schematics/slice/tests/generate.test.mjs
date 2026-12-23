@@ -101,20 +101,49 @@ describe('zod as the source of the server contract', () => {
 
   // The contract JSON is built in memory from the spec; the schema file is TypeScript. Two descriptions of
   // one shape would drift, so run the real export over the emitted files and demand it agrees byte for byte.
-  it.each(FIXTURES)('%s: npm run check:contracts finds the emitted contract up to date', async (name) => {
+  /** Emit a spec's files into a scratch workspace and run the real `contracts.mjs --check` over them. */
+  async function checkContracts(files) {
     const dir = mkdtempSync(join(tmpdir(), 'slice-contracts-'));
     try {
       symlinkSync(join(SLICE_DIR, '..', '..', 'node_modules'), join(dir, 'node_modules'), 'junction');
-      for (const [path, content] of await generateFixture(name)) {
+      for (const [path, content] of files) {
         mkdirSync(join(dir, path, '..'), { recursive: true });
         writeFileSync(join(dir, path), content);
       }
       const script = join(SLICE_DIR, '..', '..', 'scripts', 'contracts.mjs');
-      const r = spawnSync(process.execPath, [script, '--check', '--root', dir], { encoding: 'utf8' });
-      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+      return spawnSync(process.execPath, [script, '--check', '--root', dir], { encoding: 'utf8' });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  it.each(FIXTURES)('%s: npm run check:contracts finds the emitted contract up to date', async (name) => {
+    const r = await checkContracts(await generateFixture(name));
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+  });
+
+  it('a shape no fixture has (optional date, server-owned date, boolean, enum and defaulted bounded number) agrees too', async () => {
+    const data = JSON.parse(readFixture('book'));
+    data.kinds = ['entity'];
+    delete data.manage;
+    data.examples = [];
+    data.fields.push(
+      { name: 'publishedOn', type: 'date', label: 'Published', required: false },
+      { name: 'acquiredOn', type: 'date', label: 'Acquired', required: true, inForm: false, default: '2026-01-01' },
+      { name: 'signed', type: 'boolean', label: 'Signed', required: true, inForm: false, default: true },
+      { name: 'tier', type: 'enum', label: 'Tier', required: true, inForm: false, options: ['Gold', 'Silver'], default: 'Silver' },
+      { name: 'rating', type: 'number', label: 'Rating', required: true, inForm: false, min: 1, max: 5, default: 3 },
+    );
+    const parsed = parseSpec(data);
+    expect(parsed.ok, JSON.stringify(parsed.errors)).toBe(true);
+    const files = await generate('specs/book.json', workspace({ 'specs/book.json': JSON.stringify(data) }));
+    files.delete('specs/book.json');
+    files.delete('src/app/app.routes.ts');
+    const r = await checkContracts(files);
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+    const json = JSON.parse(files.get('bff/src/AppApi/Contracts/book.schema.json'));
+    expect(json.schema.properties.tier.default).toBe('Silver');
+    expect(json.write.properties).not.toHaveProperty('tier');
   });
 });
 

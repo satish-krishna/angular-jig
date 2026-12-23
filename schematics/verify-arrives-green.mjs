@@ -109,6 +109,11 @@ try {
   record('rerun with --force restores the generator output', forced.status === 0 && readFileSync(edited, 'utf8') === original, `exit ${forced.status}`);
   collect(forced.out);
 
+  // The contract JSON the generator wrote must be what the real export derives from the generated schema files:
+  // fixtures and novel specs alike.
+  const contracts = run('node', ['scripts/contracts.mjs', '--check']);
+  record('check:contracts finds every generated contract up to date', contracts.status === 0, stripAnsi(contracts.out).slice(0, 600));
+
   // 2. What the CLI wrote is what the golden exemplars say it should write, byte for byte.
   let compared = 0;
   const mismatched = [];

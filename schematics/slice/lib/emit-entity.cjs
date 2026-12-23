@@ -19,6 +19,7 @@ const {
   candidateLines,
   camelFromKebab,
 } = require('./naming.cjs');
+const vm = require('node:vm');
 const { contractJson } = require('../../../scripts/contract-json.cjs');
 
 const requiredMessage = (f) => `${f.label} is required`;
@@ -118,48 +119,20 @@ function schema(ctx) {
   return file(out);
 }
 
-/** The zod schema of one field's value: the same rules fieldChain writes as source. */
-function fieldSchema(z, f) {
-  switch (f.type) {
-    case 'string':
-    case 'text':
-      return f.required ? z.string().min(1, requiredMessage(f)) : z.string();
-    case 'number': {
-      let n = z.number();
-      if (f.min !== undefined) n = n.min(f.min, minMessage(f));
-      if (f.max !== undefined) n = n.max(f.max, maxMessage(f));
-      return n;
-    }
-    case 'boolean':
-      return z.boolean();
-    case 'enum':
-      return z.enum(f.options);
-    case 'date':
-      return z.string().regex(new RegExp(dateRegex(f)), dateMessage(f));
-    case 'ref':
-      if (f.many) return z.array(z.string());
-      return f.required ? z.string().min(1, requiredMessage(f)) : z.string().nullable();
-    default:
-      throw new Error(`unknown field type ${f.type}`);
-  }
-}
-
 /**
- * The contract JSON the BFF compiles into C# records. The same schemas the schema file declares,
- * built directly in memory; `npm run check:contracts` over the emitted files (run by the generator's
- * tests) proves the two agree.
+ * The contract JSON the BFF compiles into C# records, produced by evaluating the schema source this
+ * generator is about to emit, so the JSON cannot describe anything the schema file does not. (Evaluated
+ * the way `npm run contracts` does it, with types erased; the source is the generator's own output,
+ * built from JSON string literals of a spec that already passed the spec schema.)
  * @param {ReturnType<import('./naming.cjs').buildContext>} ctx
  */
 function contract(ctx) {
+  const ts = require('typescript');
   const { z } = require('zod');
-  const shape = { id: z.string() };
-  for (const f of ctx.fields) {
-    const base = fieldSchema(z, f);
-    shape[f.name] = f.inForm === false ? base.default(f.default) : base.meta(fieldMeta(f));
-  }
-  const record = z.object(shape);
-  const write = record.pick(Object.fromEntries(ctx.formFields.map((f) => [f.name, true])));
-  const json = contractJson(z, { entity: ctx.Entity, plural: ctx.plural, schema: record, write });
+  const js = ts.transpileModule(schema(ctx), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const exported = {};
+  vm.runInThisContext(`(function (require, exports) {\n${js}\n})`)(require, exported);
+  const json = contractJson(z, exported[`${ctx.entity}Contract`]);
   return `${JSON.stringify(json, null, 2)}\n`;
 }
 
