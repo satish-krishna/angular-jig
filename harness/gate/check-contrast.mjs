@@ -2,7 +2,7 @@
 // Contrast floor for the design tokens.
 //
 // WHY THIS EXISTS. This project's CLAUDE.md mandates WCAG AA. Nothing checked
-// it. During the Hero Ops Console build the palette in src/styles.css was
+// it. During an earlier application build the palette in src/styles.css was
 // replaced with one where white-on-primary measured 2.80:1 -- below even the
 // 3:1 large-text floor -- and it passed 29 lint rules, four drift counters,
 // two linters, 42 tests, a boot check and a responsive check without a murmur.

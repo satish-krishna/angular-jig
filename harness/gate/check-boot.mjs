@@ -36,7 +36,7 @@
 // is filled in by following the first link to it.
 //
 // Usage:
-//   node harness/gate/check-boot.mjs [--route dashboard --route roster ...]
+//   node harness/gate/check-boot.mjs [--route home --route settings ...]
 
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';

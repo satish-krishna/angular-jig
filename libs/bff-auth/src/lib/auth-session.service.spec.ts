@@ -13,7 +13,7 @@ function createMockDocument(hostname: string, fetchImpl: typeof fetch, assignSpy
       fetch: fetchImpl,
       location: {
         hostname,
-        pathname: '/dashboard',
+        pathname: '/overview',
         search: '',
         assign: assignSpy,
       },

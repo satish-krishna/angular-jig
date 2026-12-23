@@ -17,7 +17,7 @@ internal static class DevIdpFlows
     {
         using var browser = idp.CreateBrowserClient();
 
-        using var loginRes = await bffClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
+        using var loginRes = await bffClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview"));
         Assert.Equal(HttpStatusCode.Redirect, loginRes.StatusCode);
         var authorizeUri = loginRes.Headers.Location!;
         Assert.StartsWith(DevIdpTestFactory.Issuer, authorizeUri.ToString(), StringComparison.Ordinal);

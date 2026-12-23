@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Wiring check: a public member that nothing renders.
 //
-// WHY THIS EXISTS. Two of the most expensive defects in the Hero Ops Console
+// WHY THIS EXISTS. Two of the most expensive defects in an earlier application
 // build were the same shape, and every automated instrument reported success
 // through both of them:
 //

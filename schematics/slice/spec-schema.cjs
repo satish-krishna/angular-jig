@@ -126,7 +126,7 @@ const column = z.strictObject({
 const manage = z.strictObject({
   icon: iconName,
   createLabel: labelText,
-  createRoute: z.string().max(60).regex(APP_PATH, 'must be an app path such as /recruit').optional(),
+  createRoute: z.string().max(60).regex(APP_PATH, 'must be an app path such as /new-loan').optional(),
   columns: z.array(column).min(1).max(8),
   search: z.array(fieldName).min(1).max(4),
   filters: z

@@ -56,7 +56,7 @@ internal static class BffRequests
         string sid = "idp-sid-1",
         string? sessionCookie = null)
     {
-        using var loginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard", sessionCookie));
+        using var loginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview", sessionCookie));
         var authorizeUri = loginRes.Headers.Location!;
         var state = QueryHelpers.ParseQuery(authorizeUri.Query)["state"].ToString();
         var tx = ExtractTxCookie(loginRes);

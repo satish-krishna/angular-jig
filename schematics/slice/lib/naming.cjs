@@ -8,7 +8,7 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 /** PascalCase to kebab-case: LoanRequest -> loan-request. @param {string} s */
 const kebab = (s) => s.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 
-/** PascalCase to camelCase: LoanRequest -> threatReport. @param {string} s */
+/** PascalCase to camelCase: LoanRequest -> loanRequest. @param {string} s */
 const camel = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /** kebab-case to camelCase: loan-requests -> loanRequests. @param {string} s */

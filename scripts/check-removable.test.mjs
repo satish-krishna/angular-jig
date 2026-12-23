@@ -100,6 +100,11 @@ describe('planDeletion', () => {
     assert.deepEqual(plan.plurals, ['books']);
   });
 
+  it('also searches by the basenames of the sample paths and routes, not only by the spec words', () => {
+    const [plan] = planDeletion(root, SAMPLES);
+    assert.deepEqual(plan.words.sort(), ['book', 'book-form', 'books', 'shelf']);
+  });
+
   it('names the words an entity can be found by, whole', () => {
     assert.deepEqual(wordsFor(spec()).sort(), ['book', 'books']);
   });
@@ -139,6 +144,20 @@ describe('findReferences', () => {
   it('matches whole words only: a longer word does not hit', () => {
     put('src/app/note.txt', 'bookmark\nnotebook\nBOOK here\n');
     assert.deepEqual(findReferences(root, ['book']).map((h) => [h.file, h.line]), [['src/app/note.txt', 3]]);
+  });
+
+  it('still reads executable gate and hook source, where coupling was last found', () => {
+    put('harness/gate/check-x.mjs', '// run: node check-x.mjs --route book\n');
+    put('.claude/hooks/seal.mjs', 'const example = "book";\n');
+    put('bff/tests/Foo.Tests/FooTests.cs', 'var p = "/book";\n');
+    assert.deepEqual(findReferences(root, ['book']).map((h) => h.file).sort(), ['.claude/hooks/seal.mjs', 'bff/tests/Foo.Tests/FooTests.cs', 'harness/gate/check-x.mjs']);
+  });
+
+  it('skips by content type: markdown, rule texts, fixtures, test files, skills', () => {
+    for (const file of ['harness/rules/r.txt', 'harness/counter/fixtures/a.html', 'harness/gate/x.test.mjs', '.claude/skills/s/SKILL.txt', '.agents/skills/s/x.txt', 'bff/README.md', 'harness/gate/pinned-shape-guidance.mjs']) {
+      put(file, 'book\n');
+    }
+    assert.deepEqual(findReferences(root, ['book']), []);
   });
 
   it('skips docs, specs, golden, fixtures and build output', () => {

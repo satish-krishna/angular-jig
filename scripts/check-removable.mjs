@@ -44,13 +44,30 @@ const ROUTES_FILE = 'src/app/app.routes.ts';
 const NAV_FILE = 'src/app/app-shell.view-model.ts';
 const SETTINGS_FILE = 'bff/src/BffHost/appsettings.json';
 
-/** Directory names skipped at any depth, and path prefixes skipped from the root, when looking for leftovers. */
+/** Directory names skipped at any depth when looking for leftovers. */
 const SKIP_DIRS = new Set(['node_modules', 'bin', 'obj', 'dist', '.git', '.angular']);
-// Documentation and teaching material may use a sample as its running example: the design docs, the schematic's
-// golden and fixture entities, the specs, the AI tooling's skills and the harness's rule texts, fixtures and tests
-// (which use a sample as vocabulary for the shapes they police), and the two root documents that describe the samples.
-const SKIP_FILES = new Set(['README.md', 'CLAUDE.md']);
-const SKIP_PREFIXES = ['docs/', 'specs/', 'schematics/slice/golden/', 'schematics/slice/fixtures/', '.superpowers/', '.claude/', '.agents/', 'harness/'];
+// What the leftover search does not read is chosen by content type, never by directory, so executable gate and hook
+// source (where sample coupling was last found) is always read:
+//  - prose and teaching text that uses a sample as its running example: markdown, the harness's rule texts and
+//    fixtures, the skills, any *.test.* file, and the design docs, specs and the schematic's golden and fixture entities;
+//  - files generated from that prose, listed one by one so a new one is a decision.
+const SKIP_PREFIXES = [
+  'docs/',
+  'specs/',
+  'schematics/slice/golden/',
+  'schematics/slice/fixtures/',
+  '.superpowers/',
+  '.claude/skills/',
+  '.agents/',
+  'harness/rules/',
+];
+const SKIP_FILES = new Set([
+  'harness/gate/pinned-shape-guidance.mjs', // generated from harness/rules/*.md
+  'README.md', // Task 11 rewrites the root documents and removes these two exclusions
+  'CLAUDE.md',
+]);
+const SKIP_PATTERNS = [/\.md$/i, /\.test\.[^/]+$/, /(^|\/)fixtures\//];
+const isSkipped = (rel) => SKIP_FILES.has(rel) || SKIP_PREFIXES.some((p) => rel.startsWith(p)) || SKIP_PATTERNS.some((re) => re.test(rel));
 const BINARY_EXT = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|dll|exe|pdb|db|sqlite3?)$/i;
 
 const posix = (p) => p.split(sep).join('/');
@@ -60,6 +77,12 @@ export function wordsFor(spec) {
   return [...new Set([spec.entity, spec.plural, spec.labels?.singular, spec.labels?.plural].filter(Boolean).map((w) => w.toLowerCase()))];
 }
 
+/** Last segment of a path or route, before its first dot; route parameters (:id) name nothing. */
+const baseWord = (path) => {
+  const last = path.split('/').filter(Boolean).pop() ?? '';
+  return last.startsWith(':') ? '' : last.split('.')[0].toLowerCase();
+};
+
 /**
  * One plan per sample: what to delete and which shared entries to edit.
  * @returns {{ name: string, remove: string[], missing: string[], plurals: string[], words: string[], routes: string[], navLabels: string[] }[]}
@@ -68,7 +91,8 @@ export function planDeletion(root, samplesJson) {
   return samplesJson.samples.map((sample) => {
     const wanted = new Set([...sample.paths, ...sample.specs]);
     const plurals = [];
-    const words = new Set();
+    // The words a sample is found by: its specs' entity names, plus what its screens and components are called.
+    const words = new Set([...sample.paths, ...(sample.routes ?? [])].map(baseWord).filter(Boolean));
     for (const specPath of sample.specs) {
       const file = join(root, specPath);
       if (!existsSync(file)) continue;
@@ -181,10 +205,10 @@ function* walk(root, dir = root) {
     const full = join(dir, entry.name);
     const rel = posix(relative(root, full));
     if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name) || SKIP_PREFIXES.some((p) => `${rel}/`.startsWith(p))) continue;
+      if (SKIP_DIRS.has(entry.name) || isSkipped(`${rel}/`)) continue;
       yield* walk(root, full);
     } else if (entry.isFile()) {
-      if (!SKIP_FILES.has(rel)) yield { full, rel };
+      if (!isSkipped(rel)) yield { full, rel };
     }
   }
 }
@@ -240,49 +264,62 @@ const STEPS = [
   ['e2e (DevIdp)', 'node bff/scripts/e2e-auth.mjs'],
 ];
 
+class Failure extends Error {}
+
+/** Remove the node_modules junction (not its target), so nothing that deletes the copy can follow it. */
+function dropJunction(scratch) {
+  const link = join(scratch, 'node_modules');
+  if (existsSync(link)) rmSync(link, { recursive: true, force: true });
+}
+
 function main() {
   const keep = process.argv.includes('--keep');
   const noRun = process.argv.includes('--no-run');
-  const samplesFile = join(ROOT, 'samples.json');
-  const samples = JSON.parse(readFileSync(samplesFile, 'utf8'));
+  const samples = JSON.parse(readFileSync(join(ROOT, 'samples.json'), 'utf8'));
   const scratch = mkdtempSync(join(tmpdir(), 'jig-removable-'));
   const fail = (message) => {
-    console.error(`\ncheck:removable FAILED: ${message}\nThe scratch copy is left for inspection: ${scratch}`);
-    process.exit(1);
+    throw new Failure(message);
   };
+  let ok = false;
+  try {
+    console.log(`Copying the tree to ${scratch}`);
+    console.log(`  ${copyTree(ROOT, scratch)} files`);
+    symlinkSync(join(ROOT, 'node_modules'), join(scratch, 'node_modules'), 'junction');
 
-  console.log(`Copying the tree to ${scratch}`);
-  console.log(`  ${copyTree(ROOT, scratch)} files`);
-  symlinkSync(join(ROOT, 'node_modules'), join(scratch, 'node_modules'), 'junction');
+    const plans = planDeletion(scratch, samples);
+    const missing = plans.flatMap((p) => p.missing.map((m) => `${p.name}: ${m}`));
+    if (missing.length) fail(`samples.json lists paths that do not exist:\n  ${missing.join('\n  ')}`);
+    for (const plan of plans) console.log(`Deleting sample "${plan.name}": ${plan.remove.length} paths, routes ${plan.plurals.join(', ')}`);
+    applyPlan(scratch, plans);
 
-  const plans = planDeletion(scratch, samples);
-  const missing = plans.flatMap((p) => p.missing.map((m) => `${p.name}: ${m}`));
-  if (missing.length) fail(`samples.json lists paths that do not exist:\n  ${missing.join('\n  ')}`);
-  for (const plan of plans) console.log(`Deleting sample "${plan.name}": ${plan.remove.length} paths, routes ${plan.plurals.join(', ')}`);
-  applyPlan(scratch, plans);
+    const words = [...new Set(plans.flatMap((p) => p.words))];
+    const hits = findReferences(scratch, words);
+    if (hits.length) {
+      fail(`${hits.length} reference(s) to a deleted sample remain (${words.join(', ')}):\n${hits.map((h) => `  ${h.file}:${h.line}  [${h.word}]  ${h.text}`).join('\n')}`);
+    }
+    console.log(`No file outside a sample names ${words.join(', ')}.`);
 
-  const words = [...new Set(plans.flatMap((p) => p.words))];
-  const hits = findReferences(scratch, words);
-  if (hits.length) {
-    fail(`${hits.length} reference(s) to a deleted sample remain (${words.join(', ')}):\n${hits.map((h) => `  ${h.file}:${h.line}  [${h.word}]  ${h.text}`).join('\n')}`);
-  }
-  console.log(`No file outside a sample names ${words.join(', ')}.`);
-
-  for (const [label, command] of noRun ? [] : STEPS) {
-    console.log(`\n=== ${label} ===`);
-    const started = Date.now();
-    const result = spawnSync(command, { cwd: scratch, stdio: 'inherit', shell: true });
-    if (result.status !== 0) fail(`"${command}" exited with ${result.status}`);
-    console.log(`--- ${label}: ok (${Math.round((Date.now() - started) / 1000)}s)`);
-  }
-
-  if (keep) {
-    console.log(`\ncheck:removable passed. Copy kept at ${scratch}`);
-  } else {
-    // A junction is removed without following it into the real node_modules.
-    rmSync(join(scratch, 'node_modules'), { recursive: true, force: true });
-    rmSync(scratch, { recursive: true, force: true });
-    console.log('\ncheck:removable passed. Scratch copy deleted.');
+    for (const [label, command] of noRun ? [] : STEPS) {
+      console.log(`\n=== ${label} ===`);
+      const started = Date.now();
+      const result = spawnSync(command, { cwd: scratch, stdio: 'inherit', shell: true });
+      if (result.status !== 0) fail(`"${command}" exited with ${result.status}`);
+      console.log(`--- ${label}: ok (${Math.round((Date.now() - started) / 1000)}s)`);
+    }
+    ok = true;
+  } catch (e) {
+    console.error(`\ncheck:removable FAILED: ${e instanceof Failure ? e.message : (e?.stack ?? e)}`);
+  } finally {
+    if (ok && !keep) {
+      dropJunction(scratch);
+      rmSync(scratch, { recursive: true, force: true });
+      console.log('\ncheck:removable passed. Scratch copy deleted.');
+    } else {
+      dropJunction(scratch);
+      console.log(`\n${ok ? 'check:removable passed. ' : ''}The scratch copy is kept for inspection: ${scratch}`);
+      console.log(`node_modules was unlinked from it so deleting the copy cannot reach the real one. To run things there: mklink /J "${join(scratch, 'node_modules')}" "${join(ROOT, 'node_modules')}"`);
+      if (!ok) process.exitCode = 1;
+    }
   }
 }
 

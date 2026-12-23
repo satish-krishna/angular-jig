@@ -135,7 +135,7 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
         using var client = bff.CreateHttpsClient();
         using var browser = _idp.CreateBrowserClient();
 
-        using var loginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
+        using var loginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview"));
         using var authorizeRes = await browser.GetAsync(loginRes.Headers.Location);
         using var formRes = await browser.PostAsync(
             "account/login",

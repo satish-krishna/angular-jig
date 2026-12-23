@@ -651,7 +651,7 @@ describe('the schematic through the devkit runner', () => {
     await generate('specs/loan.json', tree);
     const files = await generate('specs/member.json', tree);
     const routes = files.get('src/app/app.routes.ts');
-    expect(routes).toContain("path: 'dashboard'");
+    expect(routes).toContain("path: 'home'");
     expect(routes).toContain("path: 'loans'");
     expect(routes).toContain("path: 'members'");
   });

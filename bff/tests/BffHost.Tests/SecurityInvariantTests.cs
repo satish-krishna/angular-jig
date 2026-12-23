@@ -68,7 +68,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
 
         // Start two concurrent logins in two tabs -> distinct per-transaction cookie names!
         using var loginTab1 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/settings"));
-        using var loginTab2 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/recruit"));
+        using var loginTab2 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/account"));
 
         Assert.Equal(HttpStatusCode.Redirect, loginTab1.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, loginTab2.StatusCode);
@@ -251,7 +251,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         var oldGuestCookie = ExtractCookieValue(guestRes, "__Host-Http-bff_session");
 
         // 2. Start PKCE login while carrying Guest cookie
-        using var loginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/recruit", oldGuestCookie));
+        using var loginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/account", oldGuestCookie));
         var authorizeUri = loginRes.Headers.Location!;
         var tx = ExtractTxCookie(loginRes);
         var state = QueryHelpers.ParseQuery(authorizeUri.Query)["state"].ToString();
@@ -280,7 +280,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Conflict, downgradeRes.StatusCode);
 
         // 3. Re-login while already authenticated -> rotates sessionId, deletes authCookie1, ZERO cross-user merge
-        using var reloginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard", authCookie1));
+        using var reloginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview", authCookie1));
         var reloginUri = reloginRes.Headers.Location!;
         var reloginTx = ExtractTxCookie(reloginRes);
         var reloginState = QueryHelpers.ParseQuery(reloginUri.Query)["state"].ToString();
@@ -301,7 +301,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         // 4. Guest upgrade skips merge if guest cookie changed/missing at completion time
         using var guest2Res = await client.SendAsync(CreateUiPost("/bff/guest"));
         var guest2Cookie = ExtractCookieValue(guest2Res, "__Host-Http-bff_session");
-        using var loginG2 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard", guest2Cookie));
+        using var loginG2 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview", guest2Cookie));
         var g2Uri = loginG2.Headers.Location!;
         var g2Tx = ExtractTxCookie(loginG2);
         var g2State = QueryHelpers.ParseQuery(g2Uri.Query)["state"].ToString();
@@ -350,7 +350,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         Assert.Contains("invalid_or_expired_state", await replayAttempt.Content.ReadAsStringAsync(), StringComparison.Ordinal);
 
         // 3. RFC 9207 issuer mismatch rejected
-        using var loginIss = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
+        using var loginIss = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview"));
         var issUri = loginIss.Headers.Location!;
         var issTx = ExtractTxCookie(loginIss);
         var issState = QueryHelpers.ParseQuery(issUri.Query)["state"].ToString();
@@ -658,12 +658,12 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             using var factory = new BffTestAppFactory(_downstream.BaseUrl, spaDevServerUrl: devBaseUrl);
             using var client = factory.CreateHttpsClient();
 
-            using var req1 = new HttpRequestMessage(HttpMethod.Get, "/dashboard");
+            using var req1 = new HttpRequestMessage(HttpMethod.Get, "/overview");
             req1.Headers.Add("Accept", "text/html");
             req1.Headers.Add("Cookie", "__Host-Http-bff_session=secret_session_value");
             using var res1 = await client.SendAsync(req1);
 
-            using var req2 = new HttpRequestMessage(HttpMethod.Get, "/roster");
+            using var req2 = new HttpRequestMessage(HttpMethod.Get, "/reports");
             req2.Headers.Add("Accept", "text/html");
             using var res2 = await client.SendAsync(req2);
 
@@ -919,9 +919,9 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.OK, g2.StatusCode);
             Assert.Equal(HttpStatusCode.TooManyRequests, g3.StatusCode);
 
-            using var l1 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
-            using var l2 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
-            using var l3 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
+            using var l1 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview"));
+            using var l2 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview"));
+            using var l3 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview"));
             Assert.Equal(HttpStatusCode.Found, l1.StatusCode);
             Assert.Equal(HttpStatusCode.Found, l2.StatusCode);
             Assert.Equal(HttpStatusCode.TooManyRequests, l3.StatusCode);

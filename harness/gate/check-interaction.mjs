@@ -8,7 +8,7 @@
 // check-boot RENDERS each route and never INTERACTS with it, and every defect
 // in that class lives behind a trigger by definition.
 //
-// The Hero Ops Console build then demonstrated the gap twice, in one run:
+// An earlier application build then demonstrated the gap twice, in one run:
 //
 //   Task 6  Three hlm-select overlays were written without *hlmSelectPortal.
 //           BrnOverlayContent registers its template only under `*` syntax, so
@@ -39,7 +39,7 @@
 //
 // Usage:
 //   node harness/gate/check-interaction.mjs
-//   node harness/gate/check-interaction.mjs --route missions --route settings
+//   node harness/gate/check-interaction.mjs --route home --route settings
 //   node harness/gate/check-interaction.mjs --json
 
 import { fileURLToPath } from 'node:url';
