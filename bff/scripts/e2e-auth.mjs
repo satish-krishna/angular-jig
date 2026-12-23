@@ -8,25 +8,13 @@
 // user-claim forwarding via YARP, deep-link reload, zero-token browser isolation, and logout
 // without id_token_hint.
 
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-
-const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-const DIST = join(ROOT, 'dist', 'angular-jig', 'browser');
-const BFF_DLL = join(ROOT, 'bff', 'src', 'BffHost', 'bin', 'Release', 'net10.0', 'BffHost.dll');
-const API_DLL = join(ROOT, 'bff', 'src', 'AppApi', 'bin', 'Release', 'net10.0', 'AppApi.dll');
-
-const DEVIDP_DLL = join(ROOT, 'bff', 'src', 'DevIdp', 'bin', 'Release', 'net10.0', 'DevIdp.dll');
+import { startStack, DEFAULT_USER, DEFAULT_PASSWORD } from './lib/stack.mjs';
 
 const IDP_KIND = process.env.E2E_IDP ?? 'devidp';
 const PROVIDERS = {
   devidp: {
     label: 'DevIdp',
-    authority: process.env.DEVIDP_AUTHORITY ?? 'http://localhost:5100',
     authorizePath: '/connect/authorize?',
     endSessionPath: '/connect/endsession',
     submitSelector: '#devidp-login',
@@ -34,7 +22,6 @@ const PROVIDERS = {
   },
   keycloak: {
     label: 'Keycloak',
-    authority: process.env.KEYCLOAK_AUTHORITY ?? 'http://localhost:8080/realms/bff-dev',
     authorizePath: '/protocol/openid-connect/auth?',
     endSessionPath: '/protocol/openid-connect/logout',
     submitSelector: '#kc-login',
@@ -47,11 +34,8 @@ if (!IDP) {
   console.error(`Unknown E2E_IDP '${IDP_KIND}'. Use one of: ${Object.keys(PROVIDERS).join(', ')}.`);
   process.exit(1);
 }
-const IDP_AUTHORITY = IDP.authority;
-const BFF_ORIGIN = process.env.BFF_ORIGIN ?? 'https://127.0.0.1:5001';
-const API_ORIGIN = process.env.API_ORIGIN ?? 'http://127.0.0.1:5002';
-const E2E_USER = process.env.E2E_USER ?? 'commander';
-const E2E_PASSWORD = process.env.E2E_PASSWORD ?? 'hero123';
+const E2E_USER = DEFAULT_USER;
+const E2E_PASSWORD = DEFAULT_PASSWORD;
 
 function assert(condition, message) {
   if (!condition) {
@@ -59,111 +43,15 @@ function assert(condition, message) {
   }
 }
 
-for (const [label, path] of [
-  ['built SPA', join(DIST, 'index.html')],
-  ['BffHost.dll', BFF_DLL],
-  ['AppApi.dll', API_DLL],
-  ...(IDP_KIND === 'devidp' ? [['DevIdp.dll', DEVIDP_DLL]] : []),
-]) {
-  if (!existsSync(path)) {
-    console.error(`Missing ${label} at ${path}. Build the Angular app and BFF Release artifacts first.`);
-    process.exit(1);
-  }
-}
-
-async function waitForHttp(url, label, attempts = 90, delayMs = 1000) {
-  for (let i = 0; i < attempts; i++) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) return;
-    } catch {
-      // Service still starting.
-    }
-    await new Promise((r) => setTimeout(r, delayMs));
-  }
-  throw new Error(`Timed out waiting for ${label} at ${url}`);
-}
-
-async function waitForHttps(url, label, attempts = 40, delayMs = 250) {
-  // Node fetch rejects self-signed dev certs unless TLS check is bypassed for local probe.
-  const prevTls = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
-  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-  try {
-    await waitForHttp(url, label, attempts, delayMs);
-  } finally {
-    if (prevTls === undefined) {
-      delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
-    } else {
-      process.env.NODE_TLS_REJECT_UNAUTHORIZED = prevTls;
-    }
-  }
-}
-
-function collectLogs(proc, prefix) {
-  const lines = [];
-  const onData = (chunk) => {
-    const text = chunk.toString('utf8').trim();
-    if (text) lines.push(`[${prefix}] ${text}`);
-  };
-  proc.stdout?.on('data', onData);
-  proc.stderr?.on('data', onData);
-  return lines;
-}
-
-let idpProc = null;
-let idpLogs = [];
-if (IDP_KIND === 'devidp') {
-  idpProc = spawn('dotnet', [DEVIDP_DLL, '--urls', IDP_AUTHORITY], {
-    cwd: join(ROOT, 'bff', 'src', 'DevIdp'),
-    env: {
-      ...process.env,
-      ASPNETCORE_ENVIRONMENT: 'Development',
-      DevIdp__Issuer: `${IDP_AUTHORITY}/`,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  idpLogs = collectLogs(idpProc, 'devidp');
-}
-
-try {
-  await waitForHttp(`${IDP_AUTHORITY}/.well-known/openid-configuration`, `${IDP.label} OIDC discovery`);
-} catch (err) {
-  // The main try/finally below has not started yet, so stop DevIdp here rather than leak it.
-  idpProc?.kill('SIGTERM');
-  throw err;
-}
-console.log(`${IDP.label} discovery ready at ${IDP_AUTHORITY}`);
-
-// AppApi keeps its data in SQLite. A throwaway file keeps the run from touching the developer's own database.
-const apiDataDir = mkdtempSync(join(tmpdir(), 'jig-e2e-'));
-const apiProc = spawn('dotnet', [API_DLL, '--urls', API_ORIGIN], {
-  cwd: join(ROOT, 'bff', 'src', 'AppApi'),
-  env: {
-    ...process.env,
-    ASPNETCORE_ENVIRONMENT: 'Production',
-    Auth__IdpAuthority: IDP_AUTHORITY,
-    Auth__RequireHttpsMetadata: 'false',
-    ConnectionStrings__App: `Data Source=${join(apiDataDir, 'e2e.db')}`,
-  },
-  stdio: ['ignore', 'pipe', 'pipe'],
+// The stack launcher builds nothing. A throwaway database keeps the run from touching the developer's own.
+// Production on purpose: the e2e proves the app against a database that starts empty.
+const stack = await startStack({ idp: IDP_KIND }).catch((err) => {
+  console.error(err.message);
+  process.exit(1);
 });
-const apiLogs = collectLogs(apiProc, 'api');
-
-const bffProc = spawn('dotnet', [BFF_DLL, '--urls', BFF_ORIGIN, '--webroot', DIST], {
-  cwd: join(ROOT, 'bff', 'src', 'BffHost'),
-  env: {
-    ...process.env,
-    ASPNETCORE_ENVIRONMENT: 'Development', // The IdP is plain HTTP here; RequireHttpsMetadata=false is Development-only.
-    Bff__SpaDevServerUrl: '',
-    Bff__DownstreamApiBaseUrl: API_ORIGIN,
-    Bff__Oidc__Authority: IDP_AUTHORITY,
-    Bff__Oidc__ClientSecret: process.env.E2E_CLIENT_SECRET ?? 'bff-dev-secret-change-in-prod',
-    Bff__Oidc__RequireHttpsMetadata: 'false',
-    Bff__Guest__Mode: 'Lazy',
-  },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
-const bffLogs = collectLogs(bffProc, 'bff');
+const BFF_ORIGIN = stack.bffOrigin;
+const API_ORIGIN = stack.apiOrigin;
+console.log(`${IDP.label} discovery ready at ${stack.idpOrigin}`);
 
 async function assertNoBrowserTokens(page, stage) {
   const inspection = await page.evaluate(() => {
@@ -199,8 +87,6 @@ async function assertNoBrowserTokens(page, stage) {
 let browser = null;
 
 try {
-  await waitForHttp(`${API_ORIGIN}/api/public/ping`, 'AppApi', 40, 250);
-  await waitForHttps(`${BFF_ORIGIN}/sign-in`, 'BffHost', 40, 250);
   console.log(`AppApi (${API_ORIGIN}) and BffHost (${BFF_ORIGIN}) are ready.`);
 
   browser = await chromium.launch();
@@ -439,19 +325,11 @@ try {
   );
 } catch (err) {
   console.error(`${IDP.label} E2E auth test FAILED:`, err);
-  if (idpLogs.length > 0) console.error('\n--- DevIdp logs ---\n' + idpLogs.slice(-40).join('\n'));
-  if (bffLogs.length > 0) console.error('\n--- BffHost logs ---\n' + bffLogs.slice(-40).join('\n'));
-  if (apiLogs.length > 0) console.error('\n--- AppApi logs ---\n' + apiLogs.slice(-40).join('\n'));
+  console.error('\n--- stack logs ---\n' + stack.logs().slice(-120).join('\n'));
   process.exitCode = 1;
 } finally {
   if (browser) {
     await browser.close().catch(() => {});
   }
-  bffProc.kill('SIGTERM');
-  const apiExited = apiProc.exitCode === null ? new Promise((done) => apiProc.once('exit', done)) : Promise.resolve();
-  apiProc.kill('SIGTERM');
-  idpProc?.kill('SIGTERM');
-  // SQLite holds the file until AppApi is gone.
-  await apiExited;
-  rmSync(apiDataDir, { recursive: true, force: true, maxRetries: 5 });
+  await stack.stop();
 }

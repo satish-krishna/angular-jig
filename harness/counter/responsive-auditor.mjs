@@ -119,7 +119,7 @@ function assemble(rawByBp) {
   return { totals, byBreakpoint, violations };
 }
 
-export async function auditServed({ origin, route, breakpoints = [375, 768, 1280], tolerancePx = 1, anchorSelector = 'app-hero-detail', browser: given, onPage }) {
+export async function auditServed({ origin, route, breakpoints = [375, 768, 1280], tolerancePx = 1, anchorSelector = 'router-outlet + *', browser: given, onPage }) {
   const browser = given ?? (await launchChromium());
   const rawByBp = [];
   // The auditor is already in the browser, so it records runtime errors here as
@@ -150,7 +150,7 @@ export async function auditServed({ origin, route, breakpoints = [375, 768, 1280
   return tally;
 }
 
-export async function auditBuild({ distDir, route = 'detail/11', outDir, breakpoints = [375, 768, 1280], tolerancePx = 1, anchorSelector = 'app-hero-detail' }) {
+export async function auditBuild({ distDir, route = 'detail/11', outDir, breakpoints = [375, 768, 1280], tolerancePx = 1, anchorSelector = 'router-outlet + *' }) {
   const srv = await serveStatic(distDir, { spaFallback: true });
   const browser = await launchChromium();
   try {
@@ -175,7 +175,7 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   const get = (f, d) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : d; };
   const distDir = get('--dist');
   if (!distDir) { console.error('usage: responsive-auditor.mjs --dist <dir> [--route detail/11] [--out <dir>] [--anchor <selector>]'); process.exit(2); }
-  auditBuild({ distDir, route: get('--route', 'detail/11'), outDir: get('--out'), anchorSelector: get('--anchor', 'app-hero-detail') })
+  auditBuild({ distDir, route: get('--route', 'detail/11'), outDir: get('--out'), anchorSelector: get('--anchor', 'router-outlet + *') })
     .then((t) => { process.stdout.write(JSON.stringify(t, null, 2) + '\n'); })
     .catch((e) => { console.error(e); process.exit(1); });
 }

@@ -8,10 +8,11 @@
 // Sign in as commander / hero123 or operator / hero123. Ctrl+C stops everything.
 // The BFF needs a trusted HTTPS dev certificate once per machine: dotnet dev-certs https --trust
 
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { get as httpsGet } from 'node:https';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { killTree } from './lib/stack.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const IDP = 'http://localhost:5100';
@@ -71,17 +72,6 @@ async function waitFor(url, label) {
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error(`${label} did not start at ${url}`);
-}
-
-// On Windows the children run under a cmd.exe shell, and killing the shell leaves dotnet and ng
-// running; taskkill /T stops the whole tree. Elsewhere a signal to the child is enough.
-function killTree(proc) {
-  if (proc.exitCode !== null || proc.pid === undefined) return;
-  if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
-  } else {
-    proc.kill('SIGTERM');
-  }
 }
 
 let stopping = false;

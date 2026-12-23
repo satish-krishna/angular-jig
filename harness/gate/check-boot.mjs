@@ -29,13 +29,20 @@
 // auditor captures page errors during its OWN navigation, in its own code path,
 // and the driver records both. See responsive-spec.md.
 //
+// The app now refuses to fake a user, so a static server shows only the sign-in page. The CLI
+// therefore starts the real stack (DevIdp, AppApi on a throwaway seeded database, BffHost serving
+// the build), signs in through DevIdp, and renders every routed page signed in, then again as a
+// guest for the pages a guest may open. Routes come from the router config; a parameterized route
+// is filled in by following the first link to it.
+//
 // Usage:
 //   node harness/gate/check-boot.mjs [--route dashboard --route roster ...]
 
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serveStatic, launchChromium } from '../playwright/serve-and-visit.mjs';
+import { launchChromium, openContext } from '../playwright/serve-and-visit.mjs';
+import { withStack, discoverRoutes, passesFor } from '../../bff/scripts/lib/stack.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(here, '..', '..');
@@ -57,9 +64,8 @@ const isNoise = (text) => IGNORE.some((re) => re.test(text));
  * `error`, and NG0201 in particular surfaces that way under some zone configs,
  * so both are collected.
  */
-export async function bootErrorsForRoute(browser, origin, route, { viewport = 1280, interact = true, maxClicks = 14 } = {}) {
-  const context = await browser.newContext({ viewport: { width: viewport, height: 900 }, deviceScaleFactor: 1 });
-  const page = await context.newPage();
+export async function bootErrorsForRoute(browser, origin, route, { viewport = 1280, interact = true, maxClicks = 14, authenticate, pass } = {}) {
+  const { context, page } = await openContext(browser, { width: viewport, authenticate });
   const errors = [];
   page.on('pageerror', (err) => errors.push({ kind: 'pageerror', text: String(err && err.message ? err.message : err) }));
   page.on('console', (msg) => {
@@ -84,7 +90,10 @@ export async function bootErrorsForRoute(browser, origin, route, { viewport = 12
     // Playwright auto-dismisses native dialogs when no handler is attached, so
     // a stray window.confirm cannot wedge it.
     if (interact) {
-      const buttons = page.locator('button:visible:not([disabled])');
+      // Sign out ends the session, which would sign the gate out of every route that follows, and every
+      // Sign in click opens an identity-provider transaction the BFF keeps until it expires, so a guest
+      // pass that clicks it on each route exhausts the BFF's cap on pending transactions (429).
+      const buttons = page.locator('button:visible:not([disabled]):not([aria-label="Sign out"]):not([aria-label="Sign in"])');
       const n = Math.min(await buttons.count(), maxClicks);
       for (let i = 0; i < n; i++) {
         try {
@@ -108,15 +117,15 @@ export async function bootErrorsForRoute(browser, origin, route, { viewport = 12
   } finally {
     await context.close();
   }
-  return errors.filter((e) => !isNoise(e.text)).map((e) => ({ ...e, route }));
+  return errors.filter((e) => !isNoise(e.text)).map((e) => ({ ...e, route, pass }));
 }
 
-export async function assertBoots({ origin, routes, browser: given, viewport = 1280 }) {
+export async function assertBoots({ origin, routes, browser: given, viewport = 1280, authenticate, label }) {
   const browser = given ?? (await launchChromium());
   const failures = [];
   try {
     for (const route of routes) {
-      failures.push(...(await bootErrorsForRoute(browser, origin, route, { viewport })));
+      failures.push(...(await bootErrorsForRoute(browser, origin, route, { viewport, authenticate, pass: label })));
     }
   } finally {
     if (!given) await browser.close();
@@ -126,7 +135,7 @@ export async function assertBoots({ origin, routes, browser: given, viewport = 1
 
 function formatCorrectiveMessage(failures) {
   const byRoute = {};
-  for (const f of failures) (byRoute[f.route] ??= []).push(f);
+  for (const f of failures) (byRoute[f.pass ? `${f.route} (${f.pass})` : f.route] ??= []).push(f);
   const lines = [];
   lines.push(`Boot gate failed: ${failures.length} runtime error(s) across ${Object.keys(byRoute).length} route(s).`);
   lines.push('');
@@ -160,9 +169,8 @@ function formatCorrectiveMessage(failures) {
 
 async function cli() {
   const args = process.argv.slice(2);
-  const routes = [];
-  for (let i = 0; i < args.length; i++) if (args[i] === '--route') routes.push(args[++i]);
-  if (routes.length === 0) routes.push('dashboard', 'roster', 'detail/11', 'missions', 'threats', 'recruit', 'settings');
+  const only = [];
+  for (let i = 0; i < args.length; i++) if (args[i] === '--route') only.push(args[++i]);
 
   // Built with the DEVELOPMENT configuration (optimization off) on purpose.
   // Against a production bundle this gate reports "ERROR T: NG0201", because the
@@ -174,16 +182,34 @@ async function cli() {
   // straight at the fix. The responsive gate keeps the production build, since
   // layout geometry does not care about symbol names.
   execFileSync('npm run build -- --configuration development', { cwd: ROOT, stdio: 'inherit', shell: true });
-  const srv = await serveStatic(DIST, { spaFallback: true });
+  const browser = await launchChromium();
   try {
-    const { failures } = await assertBoots({ origin: srv.origin, routes });
-    if (failures.length) {
-      process.stderr.write(formatCorrectiveMessage(failures) + '\n');
-      process.exit(1);
-    }
-    process.stdout.write(`boot check passed: ${routes.length} route(s) rendered with no runtime errors\n`);
+    await withStack({ dist: DIST, seed: true }, async (stack) => {
+      const routes = await discoverRoutes(browser, stack, { only, log: (m) => process.stdout.write(m + '\n') });
+      if (routes.length === 0) throw new Error('No routes to check: the router config lists no pages.');
+      const failures = [];
+      const summary = [];
+      for (const pass of passesFor(stack, routes)) {
+        if (pass.routes.length === 0) continue;
+        const { failures: found } = await assertBoots({
+          origin: stack.bffOrigin,
+          routes: pass.routes.map((r) => r.path),
+          browser,
+          authenticate: pass.authenticate,
+          label: pass.label,
+        });
+        failures.push(...found);
+        summary.push(`${pass.routes.length} ${pass.label}`);
+      }
+      if (failures.length) {
+        process.stderr.write(formatCorrectiveMessage(failures) + '\n');
+        process.exitCode = 1;
+        return;
+      }
+      process.stdout.write(`boot check passed: ${summary.join(' + ')} route render(s) with no runtime errors\n`);
+    });
   } finally {
-    await srv.close();
+    await browser.close();
   }
 }
 

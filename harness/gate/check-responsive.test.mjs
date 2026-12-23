@@ -67,3 +67,16 @@ test('anchor parameter changes the measured subtree', async () => {
     expect(bodyAnchor.failures.some((f) => f.kind === 'element-escape')).toBe(true);
   } finally { await srv.close(); }
 }, 60000);
+
+test('every breakpoint is visited through the authenticate step', async () => {
+  const srv = await serveStatic(fixtures, { spaFallback: false });
+  try {
+    const calls = [];
+    const { failures } = await assertResponsive({
+      origin: srv.origin, route: 'clean.html', breakpoints: [375, 768],
+      authenticate: async (page) => { calls.push(page.viewportSize().width); },
+    });
+    expect(failures.length).toBe(0);
+    expect(calls).toEqual([375, 768]);
+  } finally { await srv.close(); }
+}, 60000);
