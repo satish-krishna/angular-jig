@@ -20,6 +20,25 @@ public sealed record IdTokenValidationResult(UserProfile Profile, string? Sessio
 
 public sealed record LogoutTokenValidationResult(string? Subject, string? SessionId);
 
+public enum RefreshOutcome
+{
+    Refreshed,
+
+    /// <summary>The IdP rejected the refresh token itself (invalid_grant): the session must end.</summary>
+    InvalidGrant,
+
+    /// <summary>Any other failure. The grant may still be valid, so the session is kept.</summary>
+    Unavailable,
+}
+
+public sealed record RefreshResult(RefreshOutcome Outcome, TokenSet? Tokens)
+{
+    public static RefreshResult InvalidGrant { get; } = new(RefreshOutcome.InvalidGrant, null);
+    public static RefreshResult Unavailable { get; } = new(RefreshOutcome.Unavailable, null);
+
+    public static RefreshResult Refreshed(TokenSet tokens) => new(RefreshOutcome.Refreshed, tokens);
+}
+
 public sealed class OidcClientService
 {
     public const string BackchannelHttpClientName = "OidcBackchannel";
@@ -176,34 +195,97 @@ public sealed class OidcClientService
         form["client_secret"] = _options.Oidc.ClientSecret!;
     }
 
-    public async Task<TokenSet?> RefreshTokenAsync(string refreshToken, CancellationToken ct)
+    /// <summary>
+    /// Redeems a refresh token. Only <see cref="RefreshOutcome.InvalidGrant"/> means the grant is
+    /// gone and the session must end (RFC 10017 section 6.1.2.2). Timeouts, network errors, 429,
+    /// 5xx and every other OAuth error are reported as <see cref="RefreshOutcome.Unavailable"/>, so
+    /// a passing IdP outage or a BFF misconfiguration does not sign the user out.
+    /// </summary>
+    public async Task<RefreshResult> RefreshTokenAsync(string refreshToken, CancellationToken ct)
     {
-        var config = await _configurationManager.GetConfigurationAsync(ct);
-        var form = new Dictionary<string, string>
+        try
         {
-            ["grant_type"] = "refresh_token",
-            ["client_id"] = _options.Oidc.ClientId,
-            ["refresh_token"] = refreshToken,
-        };
+            var config = await _configurationManager.GetConfigurationAsync(ct);
+            var form = new Dictionary<string, string>
+            {
+                ["grant_type"] = "refresh_token",
+                ["client_id"] = _options.Oidc.ClientId,
+                ["refresh_token"] = refreshToken,
+            };
 
-        AddClientAuthentication(form);
+            AddClientAuthentication(form);
 
-        using var client = _httpClientFactory.CreateClient(BackchannelHttpClientName);
-        using var response = await client.PostAsync(config.TokenEndpoint, new FormUrlEncodedContent(form), ct);
-        if (!response.IsSuccessStatusCode)
+            using var client = _httpClientFactory.CreateClient(BackchannelHttpClientName);
+            using var response = await client.PostAsync(config.TokenEndpoint, new FormUrlEncodedContent(form), ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                var status = (int)response.StatusCode;
+                var oauthError = await ReadOAuthErrorAsync(response, ct);
+                if (string.Equals(oauthError, "invalid_grant", StringComparison.Ordinal))
+                {
+                    _logger.LogInformation("Refresh token rejected with invalid_grant; ending the session.");
+                    return RefreshResult.InvalidGrant;
+                }
+
+                if (string.Equals(oauthError, "invalid_client", StringComparison.Ordinal))
+                {
+                    _logger.LogError(
+                        "Refresh token exchange failed with invalid_client (status {StatusCode}): the BFF's client credentials or client registration are misconfigured. Sessions are kept.",
+                        status);
+                }
+                else
+                {
+                    _logger.LogWarning(
+                        "Refresh token exchange failed temporarily with status {StatusCode} and OAuth error {OAuthError}; keeping the session.",
+                        status,
+                        oauthError ?? "none");
+                }
+
+                return RefreshResult.Unavailable;
+            }
+
+            var payload = await response.Content.ReadFromJsonAsync<TokenEndpointResponse>(ct)
+                ?? throw new InvalidOperationException("Token endpoint returned an empty payload.");
+
+            var expiresAt = _timeProvider.GetUtcNow().AddSeconds(Math.Max(1, payload.ExpiresIn));
+            return RefreshResult.Refreshed(new TokenSet(
+                payload.AccessToken,
+                payload.RefreshToken ?? refreshToken,
+                expiresAt));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            _logger.LogWarning("Refresh token exchange failed with status {StatusCode}", (int)response.StatusCode);
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException or JsonException)
+        {
+            // OperationCanceledException without our token cancelled is an HttpClient timeout.
+            _logger.LogWarning(ex, "Refresh token exchange could not reach the identity provider; keeping the session.");
+            return RefreshResult.Unavailable;
+        }
+    }
+
+    private static async Task<string?> ReadOAuthErrorAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            if (string.IsNullOrWhiteSpace(body))
+            {
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("error", out var error)
+                && error.ValueKind == JsonValueKind.String
+                ? error.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
             return null;
         }
-
-        var payload = await response.Content.ReadFromJsonAsync<TokenEndpointResponse>(ct)
-            ?? throw new InvalidOperationException("Token endpoint returned an empty payload.");
-
-        var expiresAt = _timeProvider.GetUtcNow().AddSeconds(Math.Max(1, payload.ExpiresIn));
-        return new TokenSet(
-            payload.AccessToken,
-            payload.RefreshToken ?? refreshToken,
-            expiresAt);
     }
 
     public async Task<IdTokenValidationResult> ValidateIdTokenAsync(

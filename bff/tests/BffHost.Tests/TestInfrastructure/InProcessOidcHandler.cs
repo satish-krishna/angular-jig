@@ -30,6 +30,15 @@ public sealed class InProcessOidcHandler : HttpMessageHandler
     public IReadOnlyCollection<string> RevokedTokens => _revokedTokens;
     public TimeSpan RefreshDelay { get; set; } = TimeSpan.Zero;
     public bool FailNextRefresh { get; set; }
+
+    /// <summary>
+    /// When set, every refresh_token grant returns this response, or throws whatever it throws
+    /// (for example HttpRequestException for a network failure). Clear it to let refreshes succeed.
+    /// </summary>
+    public Func<HttpResponseMessage>? RefreshFailure { get; set; }
+
+    public static HttpResponseMessage OAuthError(HttpStatusCode status, string error) =>
+        JsonResponse(status, new { error });
     public int AccessTokenLifetimeSeconds { get; set; } = 300;
 
     public InProcessOidcHandler()
@@ -235,6 +244,11 @@ public sealed class InProcessOidcHandler : HttpMessageHandler
         if (FailNextRefresh)
         {
             return JsonResponse(HttpStatusCode.BadRequest, new { error = "invalid_grant" });
+        }
+
+        if (RefreshFailure is { } failure)
+        {
+            return failure();
         }
 
         var incoming = form["refresh_token"].ToString();

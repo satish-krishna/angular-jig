@@ -7,7 +7,8 @@ using Microsoft.Extensions.Options;
 
 namespace StrictBff.AspNetCore.Sessions;
 
-public sealed record TokenAcquisitionResult(bool Success, string? AccessToken, bool SessionExpired);
+/// <param name="RefreshUnavailable">The access token has expired and could not be refreshed for a temporary reason; the session is kept.</param>
+public sealed record TokenAcquisitionResult(bool Success, string? AccessToken, bool SessionExpired, bool RefreshUnavailable = false);
 
 public sealed record LoginCompletionResult(bool Success, string RedirectTo, string? Error = null);
 
@@ -400,13 +401,24 @@ public sealed partial class SessionLifecycleService(
             return new TokenAcquisitionResult(false, null, SessionExpired: true);
         }
 
-        var refreshed = await oidcClient.RefreshTokenAsync(latestTokens.RefreshToken, ct);
-        if (refreshed is null)
+        var refresh = await oidcClient.RefreshTokenAsync(latestTokens.RefreshToken, ct);
+        if (refresh.Outcome == RefreshOutcome.InvalidGrant)
         {
             await sessionStore.DeleteAsync(latestSession.SessionKeyHash, ct);
             cookieService.ClearSessionCookie(context.Response);
             return new TokenAcquisitionResult(false, null, SessionExpired: true);
         }
+
+        if (refresh.Outcome == RefreshOutcome.Unavailable || refresh.Tokens is null)
+        {
+            // Keep the session (RFC 10017 section 6.1.2.2). The refresh runs RefreshSkew early, so the
+            // current access token may still be usable; only once it has really expired is the call refused.
+            return timeProvider.GetUtcNow() < latestTokens.AccessTokenExpiresAt
+                ? new TokenAcquisitionResult(true, latestTokens.AccessToken, SessionExpired: false)
+                : new TokenAcquisitionResult(false, null, SessionExpired: false, RefreshUnavailable: true);
+        }
+
+        var refreshed = refresh.Tokens;
 
         var updated = await sessionStore.TryUpdateTokensAsync(
             latestSession.SessionKeyHash,

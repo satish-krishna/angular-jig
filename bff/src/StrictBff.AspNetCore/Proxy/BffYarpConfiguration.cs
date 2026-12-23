@@ -389,6 +389,16 @@ public static class BffYarpConfiguration
                 if (session?.Kind == SessionKind.Authenticated)
                 {
                     var tokenResult = await lifecycle.EnsureFreshAccessTokenAsync(context, session, context.RequestAborted);
+                    if (tokenResult.RefreshUnavailable)
+                    {
+                        // The session is kept: this is the IdP being unreachable, not the user being signed out.
+                        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                        context.Response.Headers.RetryAfter = "5";
+                        context.Response.ContentType = "application/json";
+                        await context.Response.WriteAsJsonAsync(new { error = "token_refresh_unavailable" });
+                        return;
+                    }
+
                     if (!tokenResult.Success || string.IsNullOrEmpty(tokenResult.AccessToken))
                     {
                         await WriteUnauthorizedAsync(context, "session_expired", "anonymous");
