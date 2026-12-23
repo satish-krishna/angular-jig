@@ -1,5 +1,7 @@
 using AppApi.Auth;
+using AppApi.Data;
 using AppApi.Endpoints;
+using AppApi.Entities;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 
@@ -58,6 +60,10 @@ builder.Services
 
 builder.Services.AddAuthorizationBuilder().AddAppPolicies();
 
+// Storage and entities. Program names no entity: EntityRegistry (generated) registers every IEntityModule.
+builder.Services.AddAppDatabase();
+EntityRegistry.AddEntities(builder.Services);
+
 var app = builder.Build();
 
 app.UseAuthentication();
@@ -65,6 +71,12 @@ app.UseAuthorization();
 
 app.MapGet("/api/public/ping", () => Results.Ok(new { status = "ok", service = "AppApi" }));
 app.MapMeEndpoints();
+
+var api = app.MapGroup("/api");
+foreach (var module in app.Services.GetServices<IEntityModule>())
+{
+    module.MapEndpoints(api);
+}
 
 app.Run();
 

@@ -1,6 +1,7 @@
 extern alias AppApi;
 
 using AppApi::AppApi.Auth;
+using AppApi::AppApi.Entities;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -16,8 +17,13 @@ namespace BffHost.Tests.TestInfrastructure;
 /// Hosts the real AppApi in process, validating tokens against an in-process DevIdp. It also maps two
 /// endpoints that exist only in tests: <c>/api/test/admin</c> (a role check) and <c>/api/test/write</c>
 /// (the user-only <see cref="AppPolicies.WriteData"/> policy), so those rules stay tested without shipping.
+/// <paramref name="modules"/> are extra entity modules, so the extension point is exercised without AppApi naming an entity.
 /// </summary>
-public sealed class AppApiTestFactory(DevIdpTestFactory idp, IReadOnlyDictionary<string, string?>? extraConfig = null)
+public sealed class AppApiTestFactory(
+    DevIdpTestFactory idp,
+    IReadOnlyDictionary<string, string?>? extraConfig = null,
+    IReadOnlyList<IEntityModule>? modules = null,
+    string environment = "Development")
     : WebApplicationFactory<AppApi::AppApiProgram>
 {
     public const string TestAdminPath = "/api/test/admin";
@@ -25,14 +31,23 @@ public sealed class AppApiTestFactory(DevIdpTestFactory idp, IReadOnlyDictionary
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Development");
+        builder.UseEnvironment(environment);
         if (extraConfig is not null)
         {
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(extraConfig));
+            // UseSetting, not ConfigureAppConfiguration: AppApi is a minimal-hosting app, whose configuration the latter misses.
+            foreach (var (key, value) in extraConfig)
+            {
+                builder.UseSetting(key, value);
+            }
         }
 
         builder.ConfigureTestServices(services =>
         {
+            foreach (var module in modules ?? [])
+            {
+                services.AddSingleton(module);
+            }
+
             // Configure, not PostConfigure: JwtBearer builds its metadata manager in its own post-configure step.
             services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
             {

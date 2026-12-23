@@ -46,3 +46,6 @@ Thumbs.db
 # Ordinary-session gate telemetry. The per-run logs under experiments/ are
 # evidence and ARE committed; this one is a rolling local counter and is not.
 .claude/hook-firings.jsonl
+
+# AppApi local SQLite database (created on first run)
+bff/src/AppApi/App_Data/

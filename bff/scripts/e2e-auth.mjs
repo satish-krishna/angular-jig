@@ -9,7 +9,8 @@
 // without id_token_hint.
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -133,6 +134,8 @@ try {
 }
 console.log(`${IDP.label} discovery ready at ${IDP_AUTHORITY}`);
 
+// AppApi keeps its data in SQLite. A throwaway file keeps the run from touching the developer's own database.
+const apiDataDir = mkdtempSync(join(tmpdir(), 'jig-e2e-'));
 const apiProc = spawn('dotnet', [API_DLL, '--urls', API_ORIGIN], {
   cwd: join(ROOT, 'bff', 'src', 'AppApi'),
   env: {
@@ -140,6 +143,7 @@ const apiProc = spawn('dotnet', [API_DLL, '--urls', API_ORIGIN], {
     ASPNETCORE_ENVIRONMENT: 'Production',
     Auth__IdpAuthority: IDP_AUTHORITY,
     Auth__RequireHttpsMetadata: 'false',
+    ConnectionStrings__App: `Data Source=${join(apiDataDir, 'e2e.db')}`,
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -444,6 +448,10 @@ try {
     await browser.close().catch(() => {});
   }
   bffProc.kill('SIGTERM');
+  const apiExited = apiProc.exitCode === null ? new Promise((done) => apiProc.once('exit', done)) : Promise.resolve();
   apiProc.kill('SIGTERM');
   idpProc?.kill('SIGTERM');
+  // SQLite holds the file until AppApi is gone.
+  await apiExited;
+  rmSync(apiDataDir, { recursive: true, force: true, maxRetries: 5 });
 }

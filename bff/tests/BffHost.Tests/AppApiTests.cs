@@ -14,11 +14,13 @@ public sealed class AppApiTests : IAsyncLifetime
 {
     private DownstreamEchoServer _downstream = null!;
     private DevIdpTestFactory _idp = null!;
+    private BffIssuedTokens _tokens = null!;
 
     public async Task InitializeAsync()
     {
         _downstream = await DownstreamEchoServer.StartAsync();
         _idp = new DevIdpTestFactory();
+        _tokens = new BffIssuedTokens(_downstream, _idp);
     }
 
     public async Task DisposeAsync()
@@ -30,7 +32,7 @@ public sealed class AppApiTests : IAsyncLifetime
     [Fact]
     public async Task Me_ForAUser_ReturnsUserActorWithSubjectAndRoles()
     {
-        var userToken = await UserTokenAsync("commander");
+        var userToken = await _tokens.UserTokenAsync("commander");
         using var api = new AppApiTestFactory(_idp);
         using var client = api.CreateClient();
 
@@ -46,7 +48,7 @@ public sealed class AppApiTests : IAsyncLifetime
     [Fact]
     public async Task Me_ForTheAppToken_ReturnsApplicationActorWithoutSubject()
     {
-        var appToken = await AppTokenAsync();
+        var appToken = await _tokens.AppTokenAsync();
         using var api = new AppApiTestFactory(_idp);
         using var client = api.CreateClient();
 
@@ -72,9 +74,9 @@ public sealed class AppApiTests : IAsyncLifetime
     [Fact]
     public async Task TestOnlyEndpoints_ApplyTheirPolicies_ToUserAndAppTokens()
     {
-        var appToken = await AppTokenAsync();
-        var commander = await UserTokenAsync("commander");
-        var operatorToken = await UserTokenAsync("operator");
+        var appToken = await _tokens.AppTokenAsync();
+        var commander = await _tokens.UserTokenAsync("commander");
+        var operatorToken = await _tokens.UserTokenAsync("operator");
         using var api = new AppApiTestFactory(_idp);
         using var client = api.CreateClient();
 
@@ -142,7 +144,7 @@ public sealed class AppApiTests : IAsyncLifetime
     [InlineData("/api/admin/secrets")]
     public async Task RemovedSampleEndpoints_AreGone(string path)
     {
-        var userToken = await UserTokenAsync("commander");
+        var userToken = await _tokens.UserTokenAsync("commander");
         using var api = new AppApiTestFactory(_idp);
         using var client = api.CreateClient();
 
@@ -150,26 +152,4 @@ public sealed class AppApiTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.NotFound, res.StatusCode);
     }
-
-    /// <summary>The token a signed-in user's call carries: obtained through the real BFF login, read off the forwarded request.</summary>
-    private async Task<string> UserTokenAsync(string username)
-    {
-        using var bff = CreateBff();
-        using var client = bff.CreateHttpsClient();
-        return await ForwardedBearerAsync(client, await LoginThroughDevIdpAsync(_idp, client, username, "hero123"));
-    }
-
-    /// <summary>The token a guest's call carries: the BFF's client-credentials token.</summary>
-    private async Task<string> AppTokenAsync()
-    {
-        using var bff = CreateBff();
-        using var client = bff.CreateHttpsClient();
-        using var guestRes = await client.SendAsync(CreateUiPost("/bff/guest"));
-        return await ForwardedBearerAsync(client, ExtractCookieValue(guestRes, "__Host-Http-bff_session"));
-    }
-
-    private BffTestAppFactory CreateBff() => new(
-        _downstream.BaseUrl,
-        extraConfig: new Dictionary<string, string?> { ["Bff:Oidc:Authority"] = DevIdpTestFactory.Issuer },
-        idpBackchannelHandler: _idp.CreateBackchannelHandler);
 }
