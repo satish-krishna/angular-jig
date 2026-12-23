@@ -8,8 +8,10 @@
 // user-claim forwarding via YARP, deep-link reload, zero-token browser isolation, and logout
 // without id_token_hint.
 
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { startStack, DEFAULT_USER, DEFAULT_PASSWORD } from './lib/stack.mjs';
+import { startStack, appRoutes, ROOT, DEFAULT_USER, DEFAULT_PASSWORD } from './lib/stack.mjs';
 
 const IDP_KIND = process.env.E2E_IDP ?? 'devidp';
 const PROVIDERS = {
@@ -84,6 +86,125 @@ async function assertNoBrowserTokens(page, stage) {
   }
 }
 
+// Browser steps use only routes that survive deleting the samples: home, sign-in and signed-out are
+// permanent. The route that needs a signed-in user is read from the router config; none is not an error.
+const HOME = '/home';
+const authRoute = appRoutes().find((r) => r.guard === 'auth' && !r.path.includes(':'));
+const AUTH_ROUTE = authRoute ? '/' + authRoute.path : null;
+const LANDING = AUTH_ROUTE ?? HOME;
+const ENCODED_HOME = encodeURIComponent(HOME);
+const ENCODED_LANDING = encodeURIComponent(LANDING);
+
+// Entity data through the BFF. Everything is driven by specs/*.json, so it runs for whatever entities
+// exist and does nothing when there are none.
+const loadSpecs = () => {
+  const dir = join(ROOT, 'specs');
+  let names = [];
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith('.json')).sort();
+  } catch {
+    // No specs directory: nothing to exercise.
+  }
+  return names.map((n) => JSON.parse(readFileSync(join(dir, n), 'utf8')));
+};
+const SPECS = loadSpecs();
+const isRef = (f) => f.type === 'ref';
+const writable = (spec) => spec.fields.filter((f) => f.inForm !== false);
+// The first example's writable, non-reference fields: server-owned fields are rejected by the contract,
+// and a reference to an id that only exists in the example would be a 422.
+const plainBody = (spec) =>
+  Object.fromEntries(writable(spec).filter((f) => !isRef(f) && spec.examples?.[0]?.[f.name] !== undefined).map((f) => [f.name, spec.examples[0][f.name]]));
+const dataSpec = SPECS.find((s) => !s.fields.some(isRef));
+// A reference the API lets a client write, to an entity that also has a spec. A many-reference is
+// preferred; single ones prove the same pruning rule.
+const refCandidates = SPECS.flatMap((spec) =>
+  writable(spec).filter(isRef).flatMap((field) => {
+    const target = SPECS.find((t) => t.plural === field.ref.plural);
+    return target ? [{ spec, field, target }] : [];
+  }),
+);
+const pruneCase = refCandidates.find((c) => c.field.many) ?? refCandidates[0];
+
+/** One fetch the way the SPA makes it. Returns { status, body } with body null when there is none. */
+const callApi = (page, method, path, body) =>
+  page.evaluate(
+    async ({ method, path, body }) => {
+      const res = await fetch(path, {
+        method,
+        headers: { 'X-CSRF': '1', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const text = await res.text();
+      let parsed = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        // Not JSON (a problem page, say); the status says enough.
+      }
+      return { status: res.status, body: parsed };
+    },
+    { method, path, body },
+  );
+
+async function guestDataChecks(page) {
+  if (!dataSpec) return;
+  const list = await callApi(page, 'GET', `/api/${dataSpec.plural}`);
+  assert(list.status === 200 && Array.isArray(list.body), `Guest GET /api/${dataSpec.plural} expected 200 and an array, got ${JSON.stringify(list)}`);
+  const post = await callApi(page, 'POST', `/api/${dataSpec.plural}`, plainBody(dataSpec));
+  assert(post.status === 401, `Guest POST /api/${dataSpec.plural} expected 401, got ${post.status}`);
+}
+
+async function signedInDataChecks(page) {
+  if (SPECS.length === 0) {
+    console.log('No entity specs: data checks skipped.');
+    return;
+  }
+  if (dataSpec) {
+    const base = `/api/${dataSpec.plural}`;
+    const created = await callApi(page, 'POST', base, plainBody(dataSpec));
+    assert(created.status === 201 && typeof created.body?.id === 'string', `POST ${base} expected 201 with an id, got ${JSON.stringify(created)}`);
+    const id = created.body.id;
+    const text = writable(dataSpec).find((f) => f.type === 'string' && typeof dataSpec.examples?.[0]?.[f.name] === 'string');
+    let updateBody = plainBody(dataSpec);
+    if (text) updateBody = { ...updateBody, [text.name]: `${updateBody[text.name]} (edited)` };
+    const updated = await callApi(page, 'PUT', `${base}/${id}`, updateBody);
+    assert(updated.status === 200, `PUT ${base}/${id} expected 200, got ${JSON.stringify(updated)}`);
+    if (text) assert(updated.body[text.name] === updateBody[text.name], `PUT must echo the changed field '${text.name}', got ${JSON.stringify(updated.body)}`);
+    const removed = await callApi(page, 'DELETE', `${base}/${id}`);
+    assert(removed.status === 204, `DELETE ${base}/${id} expected 204, got ${removed.status}`);
+    const gone = await callApi(page, 'GET', `${base}/${id}`);
+    assert(gone.status === 404, `GET ${base}/${id} after delete expected 404, got ${gone.status}`);
+    console.log(`Data: ${dataSpec.plural} create, update, delete and 404 after delete verified through the BFF.`);
+  } else {
+    console.log('Data: every spec references another entity, so the plain create/update/delete block was skipped.');
+  }
+
+  if (!pruneCase) {
+    console.log('Data: no spec has a client-writable reference to another spec, so the reference pruning check was skipped.');
+    return;
+  }
+  const { spec, field, target } = pruneCase;
+  const targetBase = `/api/${target.plural}`;
+  const ownerBase = `/api/${spec.plural}`;
+  const targetRecord = await callApi(page, 'POST', targetBase, plainBody(target));
+  assert(targetRecord.status === 201, `POST ${targetBase} expected 201, got ${JSON.stringify(targetRecord)}`);
+  const targetId = targetRecord.body.id;
+  const owner = await callApi(page, 'POST', ownerBase, { ...plainBody(spec), [field.name]: field.many ? [targetId] : targetId });
+  assert(owner.status === 201, `POST ${ownerBase} referencing ${target.plural}/${targetId} expected 201, got ${JSON.stringify(owner)}`);
+  const ownerId = owner.body.id;
+  const bad = await callApi(page, 'POST', ownerBase, { ...plainBody(spec), [field.name]: field.many ? ['999999999'] : '999999999' });
+  assert(bad.status === 422, `POST ${ownerBase} with a dangling ${field.name} expected 422, got ${bad.status}`);
+  const dropped = await callApi(page, 'DELETE', `${targetBase}/${targetId}`);
+  assert(dropped.status === 204, `DELETE ${targetBase}/${targetId} expected 204, got ${dropped.status}`);
+  const after = await callApi(page, 'GET', `${ownerBase}/${ownerId}`);
+  const value = after.body?.[field.name];
+  const pruned = field.many ? Array.isArray(value) && !value.includes(targetId) : !value;
+  assert(after.status === 200 && pruned, `Deleting ${target.plural}/${targetId} must prune it from ${spec.plural}/${ownerId}.${field.name}, got ${JSON.stringify(after)}`);
+  const cleaned = await callApi(page, 'DELETE', `${ownerBase}/${ownerId}`);
+  assert(cleaned.status === 204, `DELETE ${ownerBase}/${ownerId} expected 204, got ${cleaned.status}`);
+  console.log(`Data: deleting ${target.plural} pruned ${spec.plural}.${field.name} (${field.many ? 'many' : 'single'} reference, 422 on a dangling one).`);
+}
+
 let browser = null;
 
 try {
@@ -121,8 +242,8 @@ try {
   });
 
   // Phase 1: Anonymous landing (Lazy guest mode issues zero cookies on read)
-  const initialRes = await page.goto(`${BFF_ORIGIN}/dashboard`, { waitUntil: 'networkidle' });
-  assert(initialRes && initialRes.ok(), 'Initial /dashboard load failed');
+  const initialRes = await page.goto(`${BFF_ORIGIN}${HOME}`, { waitUntil: 'networkidle' });
+  assert(initialRes && initialRes.ok(), `Initial ${HOME} load failed`);
   const initialCsp = initialRes.headers()['content-security-policy'] ?? '';
   assert(initialCsp.includes("'nonce-"), `Missing CSP nonce header: ${initialCsp}`);
 
@@ -141,18 +262,22 @@ try {
   });
   assert(anonMe === 401, `Anonymous call to /api/me expected 401, got ${anonMe}`);
 
-  // Phase 2: Protected route redirects to /sign-in?returnUrl=%2Frecruit (guest option hidden),
-  // then Lazy Guest session creation via /sign-in?allowGuest=1&returnUrl=%2Fdashboard
-  await page.goto(`${BFF_ORIGIN}/recruit`, { waitUntil: 'networkidle' });
-  await page.waitForURL((u) => u.pathname === '/sign-in' && u.searchParams.get('returnUrl') === '/recruit');
-  assert(
-    (await page.getByRole('button', { name: 'Continue as Guest' }).count()) === 0,
-    'Auth-only redirect must not show Continue as Guest button',
-  );
+  // Phase 2: a signed-in-only route redirects to /sign-in?returnUrl=<route> (guest option hidden),
+  // then Lazy Guest session creation via /sign-in?allowGuest=1&returnUrl=/home
+  if (AUTH_ROUTE) {
+    await page.goto(`${BFF_ORIGIN}${AUTH_ROUTE}`, { waitUntil: 'networkidle' });
+    await page.waitForURL((u) => u.pathname === '/sign-in' && u.searchParams.get('returnUrl') === AUTH_ROUTE);
+    assert(
+      (await page.getByRole('button', { name: 'Continue as Guest' }).count()) === 0,
+      'Auth-only redirect must not show Continue as Guest button',
+    );
+  } else {
+    console.log('No signed-in-only route in the router: the auth redirect check was skipped.');
+  }
 
-  await page.goto(`${BFF_ORIGIN}/sign-in?allowGuest=1&returnUrl=%2Fdashboard`, { waitUntil: 'networkidle' });
+  await page.goto(`${BFF_ORIGIN}/sign-in?allowGuest=1&returnUrl=${ENCODED_HOME}`, { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'Continue as Guest' }).click();
-  await page.waitForURL((u) => u.pathname === '/dashboard');
+  await page.waitForURL((u) => u.pathname === HOME);
 
   cookies = await context.cookies(BFF_ORIGIN);
   const guestCookie = cookies.find((c) => c.name === '__Host-Http-bff_session');
@@ -199,9 +324,10 @@ try {
   }, guestDrafts);
   assert(draftsWrite === 201, `Guest drafts write expected 201, got ${draftsWrite}`);
 
+  await guestDataChecks(page);
+
   // Phase 3: Cross-site OIDC PKCE login & Guest -> Authenticated upgrade
-  await page.goto(`${BFF_ORIGIN}/recruit`, { waitUntil: 'networkidle' });
-  await page.waitForURL((u) => u.pathname === '/sign-in' && u.searchParams.get('returnUrl') === '/recruit');
+  await page.goto(`${BFF_ORIGIN}/sign-in?returnUrl=${ENCODED_LANDING}`, { waitUntil: 'networkidle' });
 
   await page.getByRole('button', { name: 'Sign in with OIDC (PKCE)' }).click();
   await page.waitForSelector('#username', { timeout: 15_000 });
@@ -218,8 +344,8 @@ try {
   await page.click(IDP.submitSelector);
 
   // The IdP redirects cross-site (http://localhost -> https://127.0.0.1:5001/bff/callback).
-  // The SameSite=Strict trampoline completes POST /bff/callback/complete and returns to /recruit.
-  await page.waitForURL((u) => u.origin === BFF_ORIGIN && u.pathname === '/recruit', { timeout: 20_000 });
+  // The SameSite=Strict trampoline completes POST /bff/callback/complete and returns to the landing route.
+  await page.waitForURL((u) => u.origin === BFF_ORIGIN && u.pathname === LANDING, { timeout: 20_000 });
   await page.waitForLoadState('networkidle');
 
   cookies = await context.cookies(BFF_ORIGIN);
@@ -255,8 +381,10 @@ try {
   assert(typeof meRes.body.subject === 'string' && meRes.body.subject.length > 0, `Missing verified ${IDP.label} sub claim`);
   assert(meRes.body.roles.includes('commander'), `Expected the commander role, got ${JSON.stringify(meRes.body)}`);
 
+  await signedInDataChecks(page);
+
   // Deep-link reload persists strict session
-  await page.goto(`${BFF_ORIGIN}/settings`, { waitUntil: 'networkidle' });
+  await page.goto(`${BFF_ORIGIN}${LANDING}`, { waitUntil: 'networkidle' });
   await page.getByText('Hero Commander').waitFor({ timeout: 10_000 });
 
   const preLogoutViolations = await page.evaluate(() => window.__cspViolations ?? []);
@@ -321,7 +449,7 @@ try {
   assert(cspViolations.length === 0, `CSP violations detected during ${IDP.label} E2E flow: ${JSON.stringify(cspViolations)}`);
 
   console.log(
-    `${IDP.label} E2E auth test PASSED: anonymous -> lazy guest (app token, session drafts) -> cross-site SameSite=Strict PKCE login (${meRes.body.subject}) -> rotated session with guest drafts -> /api/me as the user -> zero-token isolation -> zero-id_token_hint logout.`,
+    `${IDP.label} E2E auth test PASSED: anonymous -> lazy guest (app token, session drafts) -> cross-site SameSite=Strict PKCE login (${meRes.body.subject}) -> rotated session with guest drafts -> /api/me as the user -> entity data through the BFF -> zero-token isolation -> zero-id_token_hint logout.`,
   );
 } catch (err) {
   console.error(`${IDP.label} E2E auth test FAILED:`, err);

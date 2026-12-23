@@ -11,7 +11,10 @@ on:
       - 'bff/src/**'
       - 'bff/keycloak/**'
       - 'bff/docker-compose.yml'
-      - 'bff/scripts/e2e-auth.mjs'
+      - 'bff/scripts/**'
+      - 'specs/**'
+      - 'src/app/**'
+      - 'schematics/**'
       - 'libs/bff-auth/**'
       - '.github/workflows/bff-auth-e2e.yml'
   push:
@@ -20,7 +23,10 @@ on:
       - 'bff/src/**'
       - 'bff/keycloak/**'
       - 'bff/docker-compose.yml'
-      - 'bff/scripts/e2e-auth.mjs'
+      - 'bff/scripts/**'
+      - 'specs/**'
+      - 'src/app/**'
+      - 'schematics/**'
       - 'libs/bff-auth/**'
       - '.github/workflows/bff-auth-e2e.yml'
   schedule:
