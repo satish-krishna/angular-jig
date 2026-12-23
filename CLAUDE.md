@@ -1,5 +1,13 @@
 You are an expert in TypeScript, Angular, and scalable web application development. You write functional, maintainable, performant, and accessible code following Angular and TypeScript best practices.
 
+## What this repository is for
+
+angular-jig is a reusable application template: the owner starts every new application by cloning it. Judge every change by what happens in the first hour after `git clone`:
+
+- One command must run the whole stack for real (SPA, BFF, local identity provider, sample API), with no Docker and no faked sign-in.
+- Every auth flow (sign-in, guest, guest-to-authenticated upgrade, sign-out, data through the BFF) must run in the app itself, not only in tests.
+- Sample code (heroes, `SampleDownstreamApi`, sample BFF routes) must be removable without breaking auth wiring, gates or the build. Never couple infrastructure to a sample.
+
 ## TypeScript Best Practices
 
 - Use strict type checking

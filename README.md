@@ -4,6 +4,16 @@ An opinionated Tour of Heroes, reimagined as a superhero agency's mission contro
 
 ![Operations dashboard](docs/screenshots/dashboard.png)
 
+## What this is for
+
+**angular-jig is the template every new application starts from.** Clone it, rename it, delete the samples, and you have an app with the house rules enforced, a hardened BFF, sign-in, guest sessions and guest-to-authenticated upgrade already working. Every change to this repository is judged by that standard:
+
+- **One command runs the whole stack for real**: SPA, BFF, a local identity provider and a sample API, with no Docker and no faked sign-in.
+- **Every auth flow runs in the app itself**, not only in tests: sign-in, guest, upgrade, sign-out, and data fetched through the BFF.
+- **The samples come out cleanly.** Heroes, the sample API and the sample routes are examples. Removing them must not break the auth wiring, the gates or the build.
+
+The Hero Ops Console below is the sample application that proves all of that.
+
 ## What this is
 
 Two things at once.
