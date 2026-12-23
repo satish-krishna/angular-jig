@@ -9,7 +9,6 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json.Nodes;
 using BffHost.Tests.TestInfrastructure;
-using Microsoft.Data.Sqlite;
 using Xunit;
 using static BffHost.Tests.TestInfrastructure.DevIdpFlows;
 
@@ -20,14 +19,12 @@ namespace BffHost.Tests.Entities;
 public sealed class MembersTests : IAsyncLifetime
 {
     private const string Url = "/api/members";
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), "appapi-members-" + Guid.NewGuid().ToString("N"));
     private DownstreamEchoServer _downstream = null!;
     private DevIdpTestFactory _idp = null!;
     private BffIssuedTokens _tokens = null!;
 
     public async Task InitializeAsync()
     {
-        Directory.CreateDirectory(_dir);
         _downstream = await DownstreamEchoServer.StartAsync();
         _idp = new DevIdpTestFactory();
         _tokens = new BffIssuedTokens(_downstream, _idp);
@@ -37,14 +34,10 @@ public sealed class MembersTests : IAsyncLifetime
     {
         await _downstream.DisposeAsync();
         await _idp.DisposeAsync();
-        SqliteConnection.ClearAllPools();
-        Directory.Delete(_dir, recursive: true);
     }
 
-    /// <summary>Development, so every generated module seeds its table from its seed file, as in the running app.</summary>
-    private AppApiTestFactory Api() => new(
-        _idp,
-        new Dictionary<string, string?> { ["ConnectionStrings:App"] = $"Data Source={Path.Combine(_dir, "app.db")}" });
+    /// <summary>Development (the factory default), so every generated module seeds its table from its seed file, as in the running app. The factory gives each host its own database file.</summary>
+    private AppApiTestFactory Api() => new(_idp);
 
     private static HttpRequestMessage Send(HttpMethod method, string path, string token, JsonNode? body = null)
     {

@@ -787,3 +787,31 @@ describe('the .NET side of the entity kind', () => {
     await expect(generate('specs/book.json', tree)).rejects.toThrow(/key: collides with the storage key/);
   });
 });
+
+describe('example reference ids must exist in the target spec', () => {
+  const withTargets = (loanEdit) => {
+    const loan = JSON.parse(readFixture('loan'));
+    loanEdit(loan);
+    return workspace({ 'specs/book.json': readFixture('book'), 'specs/member.json': readFixture('member'), 'specs/loan.json': JSON.stringify(loan) });
+  };
+  const bookCount = JSON.parse(readFixture('book')).examples.length;
+
+  it('accepts the fixtures, whose ids all exist', async () => {
+    await expect(generate('specs/loan.json', withTargets(() => {}))).resolves.toBeDefined();
+  });
+
+  it('names the spec, example index, field and id of a single ref the target does not have', async () => {
+    const tree = withTargets((loan) => { loan.examples[2].bookId = String(bookCount + 1); });
+    await expect(generate('specs/loan.json', tree)).rejects.toThrow(new RegExp(`examples\\[2\\]\\.bookId: "${bookCount + 1}" is not an example id of Book \\(specs/book\\.json has ${bookCount}\\)`));
+  });
+
+  it('does the same for a many ref', async () => {
+    const tree = withTargets((loan) => { loan.examples[1].memberIds = ['1', '99']; });
+    await expect(generate('specs/loan.json', tree)).rejects.toThrow(/examples\[1\]\.memberIds: "99" is not an example id of Member/);
+  });
+
+  it('lets a null or empty reference through', async () => {
+    const tree = withTargets((loan) => { loan.examples[0].bookId = null; loan.examples[0].memberIds = []; });
+    await expect(generate('specs/loan.json', tree)).resolves.toBeDefined();
+  });
+});

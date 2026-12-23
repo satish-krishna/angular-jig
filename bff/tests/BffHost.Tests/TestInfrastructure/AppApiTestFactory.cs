@@ -83,7 +83,24 @@ public sealed class AppApiTestFactory(
             SqliteConnection.ClearAllPools();
             foreach (var suffix in new[] { "", "-wal", "-shm" })
             {
-                File.Delete(_ownDatabase + suffix);
+                TryDelete(_ownDatabase + suffix);
+            }
+        }
+    }
+
+    /// <summary>Best effort: Defender or the indexer can hold a fresh temp file for a moment on Windows, and cleanup must never fail a passing test.</summary>
+    private static void TryDelete(string path)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                File.Delete(path);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(100);
             }
         }
     }

@@ -148,6 +148,16 @@ function checkRefTargets(tree, spec) {
     if (target.plural !== f.ref.plural) {
       problems.push(`${f.name}: ref plural "${f.ref.plural}" does not match "${target.plural}" in specs/${kebab(f.ref.entity)}.json`);
     }
+    // Seeds bypass the API's reference check, so an example naming a record the target's examples do not hold would seed a dangling reference.
+    const ids = new Set((target.examples ?? []).map((_row, n) => String(n + 1)));
+    (spec.examples ?? []).forEach((row, n) => {
+      const named = f.many ? row[f.name] ?? [] : row[f.name] ? [row[f.name]] : [];
+      for (const id of named) {
+        if (!ids.has(id)) {
+          problems.push(`examples[${n}].${f.name}: ${JSON.stringify(id)} is not an example id of ${f.ref.entity} (specs/${kebab(f.ref.entity)}.json has ${ids.size})`);
+        }
+      }
+    });
     const label = target.fields.find((t) => t.name === f.ref.label);
     if (!label) problems.push(`${f.name}: ref label "${f.ref.label}" is not a field of ${f.ref.entity}`);
     else if (!LABEL_TYPES.includes(label.type)) {
