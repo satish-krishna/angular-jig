@@ -1,0 +1,38 @@
+{
+  "entity": "Widget",
+  "plural": "widgets",
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": { "type": "string", "minLength": 1 },
+      "name": { "type": "string", "minLength": 1, "label": "Name", "control": "text", "placeholder": "Widget name" },
+      "kind": { "type": "string", "enum": ["gear", "b-c"], "options": [{ "value": "gear", "label": "Gear" }] },
+      "power": { "type": "number", "minimum": 0, "maximum": 100 },
+      "count": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+      "active": { "type": "boolean" },
+      "ownerId": { "type": ["string", "null"] },
+      "tags": { "type": "array", "items": { "type": "string" } },
+      "born": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+      "level": { "default": 3, "type": "number" },
+      "note": { "type": "string" }
+    },
+    "required": ["id", "name", "kind", "power", "count", "active", "ownerId", "tags", "born", "level"],
+    "additionalProperties": false
+  },
+  "write": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": { "type": "string", "minLength": 1, "label": "Name", "control": "text", "placeholder": "Widget name" },
+      "kind": { "type": "string", "enum": ["gear", "b-c"], "options": [{ "value": "gear", "label": "Gear" }] },
+      "power": { "type": "number", "minimum": 0, "maximum": 100 },
+      "active": { "type": "boolean" },
+      "ownerId": { "type": ["string", "null"] },
+      "tags": { "type": "array", "items": { "type": "string" } },
+      "note": { "type": "string" }
+    },
+    "required": ["name", "kind", "power", "active", "ownerId", "tags"],
+    "additionalProperties": false
+  }
+}
