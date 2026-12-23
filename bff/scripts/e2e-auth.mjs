@@ -4,7 +4,7 @@
 //   devidp   (default) the OpenIddict DevIdp in bff/src/DevIdp, started by this script. No Docker.
 //   keycloak a running Keycloak (docker compose -f bff/docker-compose.yml up -d keycloak).
 // Exercises a genuinely cross-site OIDC redirect (http://localhost -> https://127.0.0.1:5001)
-// with 100% SameSite=Strict __Host- cookies, PKCE S256, Guest -> User upgrade, downstream
+// with 100% SameSite=Strict __Host-Http- cookies, PKCE S256, Guest -> User upgrade, downstream
 // user-claim forwarding via YARP, deep-link reload, zero-token browser isolation, and logout
 // without id_token_hint.
 
@@ -259,12 +259,27 @@ try {
   await page.waitForURL((u) => u.pathname === '/dashboard');
 
   cookies = await context.cookies(BFF_ORIGIN);
-  const guestCookie = cookies.find((c) => c.name === '__Host-bff_session');
-  assert(guestCookie, 'Expected __Host-bff_session cookie after clicking Continue as Guest');
+  const guestCookie = cookies.find((c) => c.name === '__Host-Http-bff_session');
+  assert(guestCookie, 'Expected __Host-Http-bff_session cookie after clicking Continue as Guest');
   assert(guestCookie.httpOnly === true, 'Guest cookie must be HttpOnly');
   assert(guestCookie.secure === true, 'Guest cookie must be Secure');
   assert(guestCookie.sameSite === 'Strict', `Guest cookie must be SameSite=Strict, got ${guestCookie.sameSite}`);
   await assertNoBrowserTokens(page, 'guest-session');
+
+  // RFC 10017 section 6.1: page script cannot plant or overwrite a __Host-Http- cookie.
+  // Control: a plain __Host- cookie IS settable from script, so the check below tests the Http prefix.
+  await page.evaluate(() => {
+    document.cookie = '__Host-script_probe=1; Path=/; Secure; SameSite=Strict';
+    document.cookie = '__Host-Http-bff_session=planted_by_script; Path=/; Secure; SameSite=Strict';
+  });
+  const probe = (await context.cookies(BFF_ORIGIN)).find((c) => c.name === '__Host-script_probe');
+  assert(probe?.value === '1', 'Control failed: script could not set a plain __Host- cookie, so the next check proves nothing');
+  await context.clearCookies({ name: '__Host-script_probe' });
+  const afterScriptWrite = (await context.cookies(BFF_ORIGIN)).find((c) => c.name === '__Host-Http-bff_session');
+  assert(
+    afterScriptWrite?.value === guestCookie.value,
+    `document.cookie must not be able to set __Host-Http-bff_session, found ${afterScriptWrite?.value}`,
+  );
 
   const guestAdminStatus = await page.evaluate(async () => {
     const res = await fetch('/api/admin/secrets', { headers: { 'X-CSRF': '1' } });
@@ -321,13 +336,13 @@ try {
   await page.waitForLoadState('networkidle');
 
   cookies = await context.cookies(BFF_ORIGIN);
-  const authCookie = cookies.find((c) => c.name === '__Host-bff_session');
-  assert(authCookie, 'Expected __Host-bff_session cookie after OIDC login');
+  const authCookie = cookies.find((c) => c.name === '__Host-Http-bff_session');
+  assert(authCookie, 'Expected __Host-Http-bff_session cookie after OIDC login');
   assert(authCookie.value !== guestCookie.value, 'Session ID MUST rotate on Guest -> Authenticated upgrade');
   assert(authCookie.httpOnly === true, 'Auth cookie must be HttpOnly');
   assert(authCookie.secure === true, 'Auth cookie must be Secure');
   assert(authCookie.sameSite === 'Strict', `Auth cookie must be SameSite=Strict, got ${authCookie.sameSite}`);
-  assert(!cookies.some((c) => c.name.startsWith('__Host-bff_tx_')), 'Per-transaction cookie must be cleared after callback');
+  assert(!cookies.some((c) => c.name.startsWith('__Host-Http-bff_tx_')), 'Per-transaction cookie must be cleared after callback');
 
   await page.getByText('Hero Commander').waitFor({ timeout: 10_000 });
   await page.getByText('commander@heroops.local').waitFor({ timeout: 10_000 });
@@ -419,7 +434,7 @@ try {
   assert(endSessionUrl.includes('client_id=angular-jig-bff'), `Logout URL missing client_id: ${endSessionUrl}`);
 
   cookies = await context.cookies(BFF_ORIGIN);
-  assert(!cookies.some((c) => c.name === '__Host-bff_session'), '__Host-bff_session cookie must be cleared after logout');
+  assert(!cookies.some((c) => c.name === '__Host-Http-bff_session'), '__Host-Http-bff_session cookie must be cleared after logout');
 
   const postLogoutSession = await page.evaluate(async () => {
     const res = await fetch('/bff/session', { headers: { 'X-CSRF': '1' } });

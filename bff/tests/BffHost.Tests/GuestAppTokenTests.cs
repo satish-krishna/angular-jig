@@ -40,7 +40,7 @@ public sealed class GuestAppTokenTests : IAsyncLifetime
     {
         using var res = await client.SendAsync(CreateUiPost("/bff/guest"));
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
-        return ExtractCookieValue(res, "__Host-bff_session");
+        return ExtractCookieValue(res, "__Host-Http-bff_session");
     }
 
     [Fact]
@@ -50,7 +50,7 @@ public sealed class GuestAppTokenTests : IAsyncLifetime
         using var client = factory.CreateHttpsClient();
         var guest = await CreateGuestAsync(client);
 
-        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={guest}"]));
+        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={guest}"]));
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var echo = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -72,8 +72,8 @@ public sealed class GuestAppTokenTests : IAsyncLifetime
         var guestA = await CreateGuestAsync(client);
         var guestB = await CreateGuestAsync(client);
 
-        using var a1 = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={guestA}"]));
-        using var b1 = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={guestB}"]));
+        using var a1 = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={guestA}"]));
+        using var b1 = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={guestB}"]));
         Assert.Equal(HttpStatusCode.OK, a1.StatusCode);
         Assert.Equal(HttpStatusCode.OK, b1.StatusCode);
         var tokenA = (await a1.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("authorization").GetString();
@@ -83,7 +83,7 @@ public sealed class GuestAppTokenTests : IAsyncLifetime
 
         // The token lives 600 s; after that the BFF must fetch a new one.
         factory.Clock.Advance(TimeSpan.FromSeconds(601));
-        using var a2 = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={guestA}"]));
+        using var a2 = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={guestA}"]));
         Assert.Equal(HttpStatusCode.OK, a2.StatusCode);
         var tokenA2 = (await a2.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("authorization").GetString();
         Assert.NotEqual(tokenA, tokenA2);
@@ -99,7 +99,7 @@ public sealed class GuestAppTokenTests : IAsyncLifetime
         var guest = await CreateGuestAsync(client);
 
         var responses = await Task.WhenAll(Enumerable.Range(0, 8)
-            .Select(_ => client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={guest}"]))));
+            .Select(_ => client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={guest}"]))));
 
         Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
         Assert.Equal(1, factory.OidcHandler.ClientCredentialsCallCount);
@@ -119,13 +119,13 @@ public sealed class GuestAppTokenTests : IAsyncLifetime
         using var client = factory.CreateHttpsClient();
         var guest = await CreateGuestAsync(client);
 
-        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={guest}"]));
+        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={guest}"]));
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, res.StatusCode);
         Assert.Equal("app_token_unavailable", (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
         Assert.True(res.Headers.Contains("Retry-After"));
 
-        using var session = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={guest}"]));
+        using var session = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={guest}"]));
         Assert.Equal("guest", (await session.Content.ReadFromJsonAsync<SessionResponseDto>())?.Kind);
     }
 
@@ -136,7 +136,7 @@ public sealed class GuestAppTokenTests : IAsyncLifetime
         using var client = factory.CreateHttpsClient();
         var cookie = await PerformLoginAsync(factory, client);
 
-        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={cookie}"]));
+        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var echo = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -152,16 +152,16 @@ public sealed class GuestAppTokenTests : IAsyncLifetime
         var guestA = await CreateGuestAsync(client);
         var guestB = await CreateGuestAsync(client);
 
-        using var writeA = await client.SendAsync(CreateUiPut($"/bff/session/items/{NotesKey}", new { value = """["a's note"]""" }, cookies: [$"__Host-bff_session={guestA}"]));
+        using var writeA = await client.SendAsync(CreateUiPut($"/bff/session/items/{NotesKey}", new { value = """["a's note"]""" }, cookies: [$"__Host-Http-bff_session={guestA}"]));
         Assert.Equal(HttpStatusCode.Created, writeA.StatusCode);
 
-        using var readB = await client.SendAsync(CreateUiGet($"/bff/session/items/{NotesKey}", cookies: [$"__Host-bff_session={guestB}"]));
+        using var readB = await client.SendAsync(CreateUiGet($"/bff/session/items/{NotesKey}", cookies: [$"__Host-Http-bff_session={guestB}"]));
         Assert.Equal(HttpStatusCode.NotFound, readB.StatusCode);
 
-        using var writeB = await client.SendAsync(CreateUiPut($"/bff/session/items/{NotesKey}", new { value = """["b's note"]""" }, cookies: [$"__Host-bff_session={guestB}"]));
+        using var writeB = await client.SendAsync(CreateUiPut($"/bff/session/items/{NotesKey}", new { value = """["b's note"]""" }, cookies: [$"__Host-Http-bff_session={guestB}"]));
         Assert.Equal(HttpStatusCode.Created, writeB.StatusCode);
 
-        using var readA = await client.SendAsync(CreateUiGet($"/bff/session/items/{NotesKey}", cookies: [$"__Host-bff_session={guestA}"]));
+        using var readA = await client.SendAsync(CreateUiGet($"/bff/session/items/{NotesKey}", cookies: [$"__Host-Http-bff_session={guestA}"]));
         Assert.Equal(HttpStatusCode.OK, readA.StatusCode);
         Assert.Equal("""["a's note"]""", (await readA.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("value").GetString());
     }
@@ -172,23 +172,23 @@ public sealed class GuestAppTokenTests : IAsyncLifetime
         using var factory = CreateFactory();
         using var client = factory.CreateHttpsClient();
         var guest = await CreateGuestAsync(client);
-        using var write = await client.SendAsync(CreateUiPut($"/bff/session/items/{NotesKey}", new { value = """["keep me"]""" }, cookies: [$"__Host-bff_session={guest}"]));
+        using var write = await client.SendAsync(CreateUiPut($"/bff/session/items/{NotesKey}", new { value = """["keep me"]""" }, cookies: [$"__Host-Http-bff_session={guest}"]));
         Assert.Equal(HttpStatusCode.Created, write.StatusCode);
 
         var user = await PerformLoginAsync(factory, client, sessionCookie: guest);
 
         Assert.NotEqual(guest, user);
-        using var session = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={user}"]));
+        using var session = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={user}"]));
         var dto = await session.Content.ReadFromJsonAsync<SessionResponseDto>();
         Assert.Equal("authenticated", dto?.Kind);
         Assert.Equal("succeeded", dto?.GuestUpgradeStatus);
 
-        using var read = await client.SendAsync(CreateUiGet($"/bff/session/items/{NotesKey}", cookies: [$"__Host-bff_session={user}"]));
+        using var read = await client.SendAsync(CreateUiGet($"/bff/session/items/{NotesKey}", cookies: [$"__Host-Http-bff_session={user}"]));
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
         Assert.Equal("""["keep me"]""", (await read.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("value").GetString());
 
         // The guest session is gone, so its cookie reads nothing.
-        using var oldRead = await client.SendAsync(CreateUiGet($"/bff/session/items/{NotesKey}", cookies: [$"__Host-bff_session={guest}"]));
+        using var oldRead = await client.SendAsync(CreateUiGet($"/bff/session/items/{NotesKey}", cookies: [$"__Host-Http-bff_session={guest}"]));
         Assert.NotEqual(HttpStatusCode.OK, oldRead.StatusCode);
     }
 }

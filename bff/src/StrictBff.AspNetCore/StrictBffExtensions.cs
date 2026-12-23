@@ -106,6 +106,19 @@ public static class StrictBffExtensions
 
     private static void ValidateRuntimeOptions(BffOptions options, IWebHostEnvironment environment)
     {
+        foreach (var (key, name) in new[]
+        {
+            ("Bff:CookieSessionName", options.CookieSessionName),
+            ("Bff:CookieTxPrefix", options.CookieTxPrefix),
+        })
+        {
+            if (string.IsNullOrEmpty(name) || !name.StartsWith(BffCookieService.RequiredPrefix, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"{key} is '{name}'; it must start with '{BffCookieService.RequiredPrefix}' (RFC 10017 section 6.1), so browsers refuse to let page script set the cookie.");
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(options.PublicOrigin))
         {
             if (!Uri.TryCreate(options.PublicOrigin, UriKind.Absolute, out var originUri)

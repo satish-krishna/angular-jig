@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 namespace StrictBff.AspNetCore.Sessions;
 
 /// <summary>
-/// Single choke point for all BFF cookies. Enforces __Host- prefix, HttpOnly,
+/// Single choke point for all BFF cookies. Enforces __Host-Http- prefix, HttpOnly,
 /// Secure, SameSite=Strict, Path=/, no Domain attribute, per-transaction cookie names,
 /// and exact-name raw Cookie header parsing with duplicate rejection.
 /// </summary>
@@ -212,11 +212,14 @@ public sealed class BffCookieService(IOptions<BffOptions> options)
         }
     }
 
+    /// <summary>The prefix every BFF cookie carries (RFC 10017 section 6.1).</summary>
+    public const string RequiredPrefix = "__Host-Http-";
+
     private static void EnsureHostPrefix(string cookieName)
     {
-        if (!cookieName.StartsWith("__Host-", StringComparison.Ordinal))
+        if (!cookieName.StartsWith(RequiredPrefix, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException($"Cookie '{cookieName}' must use the '__Host-' prefix.");
+            throw new InvalidOperationException($"Cookie '{cookieName}' must use the '{RequiredPrefix}' prefix.");
         }
     }
 }

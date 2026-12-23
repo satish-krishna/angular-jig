@@ -8,7 +8,7 @@ namespace StrictBff.AspNetCore.Security;
 
 /// <summary>
 /// Runs before routing so the UI guard and YARP always evaluate the exact same normalized path
-/// across /bff, /api, and any configured ApiRoutes prefixes, rejects duplicate __Host- BFF cookies,
+/// across /bff, /api, and any configured ApiRoutes prefixes, rejects duplicate __Host-Http- BFF cookies,
 /// and scrubs /bff/callback query strings from distributed tracing spans.
 /// </summary>
 public sealed class PathNormalizationAndCookieHygieneMiddleware(

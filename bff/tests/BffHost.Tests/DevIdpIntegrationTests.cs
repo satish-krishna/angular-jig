@@ -91,13 +91,13 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
 
         var cookie = await LoginThroughDevIdpAsync(client, "commander", "hero123");
 
-        using var sessionRes = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={cookie}"]));
+        using var sessionRes = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={cookie}"]));
         var session = await sessionRes.Content.ReadFromJsonAsync<SessionResponseDto>();
         Assert.Equal("authenticated", session?.Kind);
         Assert.Equal("dev-user-commander", session?.User?.Subject);
         Assert.Contains("commander", session?.User?.Roles ?? []);
 
-        using var apiRes = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={cookie}"]));
+        using var apiRes = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
         Assert.Equal(HttpStatusCode.OK, apiRes.StatusCode);
         var bearer = (await apiRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("authorization").GetString()!;
         var accessToken = ReadJwt(bearer["Bearer ".Length..]);
@@ -115,14 +115,14 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
         using var client = bff.CreateHttpsClient();
         var cookie = await LoginThroughDevIdpAsync(client, "operator", "hero123");
 
-        using var first = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={cookie}"]));
+        using var first = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
         var firstToken = (await first.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("authorization").GetString();
 
         // DevIdp access tokens last 5 minutes; move the BFF's clock past that (still inside the
         // 30-minute sliding session) so the next call must refresh through DevIdp.
         bff.Clock.Advance(TimeSpan.FromMinutes(6));
 
-        using var second = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={cookie}"]));
+        using var second = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         var secondToken = (await second.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("authorization").GetString();
         Assert.NotEqual(firstToken, secondToken);
@@ -166,7 +166,7 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
 
         // The tokens the BFF actually forwards: a guest call carries the app token, a signed-in call the user's.
         using var guestRes = await client.SendAsync(CreateUiPost("/bff/guest"));
-        var guest = ExtractCookieValue(guestRes, "__Host-bff_session");
+        var guest = ExtractCookieValue(guestRes, "__Host-Http-bff_session");
         var appToken = await ForwardedBearerAsync(client, guest);
         var userToken = await ForwardedBearerAsync(client, await LoginThroughDevIdpAsync(client, "commander", "hero123"));
 
@@ -208,7 +208,7 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
 
     private static async Task<string> ForwardedBearerAsync(HttpClient bffClient, string sessionCookie)
     {
-        using var res = await bffClient.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={sessionCookie}"]));
+        using var res = await bffClient.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={sessionCookie}"]));
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var bearer = (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("authorization").GetString()!;
         return bearer["Bearer ".Length..];
@@ -261,7 +261,7 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
             new CallbackCompleteRequest(query["code"], query["state"], null, null, query["iss"]),
             cookies: [$"{tx.Name}={tx.Value}"]));
         Assert.Equal(HttpStatusCode.OK, completeRes.StatusCode);
-        return ExtractCookieValue(completeRes, "__Host-bff_session");
+        return ExtractCookieValue(completeRes, "__Host-Http-bff_session");
     }
 
     private static string ReturnUrlFrom(Uri loginRedirect)

@@ -67,9 +67,9 @@ internal static class BffRequests
             new CallbackCompleteRequest(code, state, null, null, InProcessOidcHandler.Issuer),
             cookies: sessionCookie is null
                 ? [$"{tx.Name}={tx.Value}"]
-                : [$"{tx.Name}={tx.Value}", $"__Host-bff_session={sessionCookie}"]));
+                : [$"{tx.Name}={tx.Value}", $"__Host-Http-bff_session={sessionCookie}"]));
         Assert.Equal(HttpStatusCode.OK, completeRes.StatusCode);
-        return ExtractCookieValue(completeRes, "__Host-bff_session");
+        return ExtractCookieValue(completeRes, "__Host-Http-bff_session");
     }
 
     internal static HttpRequestMessage CreateUiGet(string path, IEnumerable<string>? cookies = null)
@@ -116,7 +116,7 @@ internal static class BffRequests
         req.Headers.Add("Sec-Fetch-Dest", "document");
         if (!string.IsNullOrEmpty(sessionCookie))
         {
-            req.Headers.Add("Cookie", $"__Host-bff_session={sessionCookie}");
+            req.Headers.Add("Cookie", $"__Host-Http-bff_session={sessionCookie}");
         }
 
         return req;
@@ -125,7 +125,7 @@ internal static class BffRequests
     internal static (string Name, string Value) ExtractTxCookie(HttpResponseMessage response)
     {
         Assert.True(response.Headers.TryGetValues("Set-Cookie", out var setCookies));
-        var match = setCookies.First(c => c.StartsWith("__Host-bff_tx_", StringComparison.Ordinal));
+        var match = setCookies.First(c => c.StartsWith("__Host-Http-bff_tx_", StringComparison.Ordinal));
         var pair = match.Split(';', 2)[0];
         var eq = pair.IndexOf('=');
         return (pair[..eq], pair[(eq + 1)..]);
@@ -144,7 +144,7 @@ internal static class BffRequests
         Assert.True(response.Headers.TryGetValues("Set-Cookie", out var setCookies));
         foreach (var raw in setCookies)
         {
-            Assert.StartsWith("__Host-", raw, StringComparison.Ordinal);
+            Assert.StartsWith("__Host-Http-", raw, StringComparison.Ordinal);
             var lower = raw.ToLowerInvariant();
             Assert.Contains("httponly", lower);
             Assert.Contains("secure", lower);

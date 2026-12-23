@@ -27,7 +27,7 @@ Date: 2026-12-17
    - On sign-in, the guest upgrade handlers carry the guest's session data into the new authenticated session. The default handler copies every session item; a host that keeps guest data elsewhere replaces or adds a handler (each returns the session the next one receives).
 3. **Hardened Guest → Authenticated upgrade and re-login rotation**:
    - Every successful login mints a new 256-bit `sessionId` and deletes the previous session (whether guest or previously authenticated). Two authenticated user identities are **never** merged.
-   - When upgrading from a guest session, `POST /bff/callback/complete` re-checks in constant time that the browser's current `__Host-bff_session` cookie still equals `transaction.PreviousGuestSessionId`. If it does not match (or is absent), the merge is skipped.
+   - When upgrading from a guest session, `POST /bff/callback/complete` re-checks in constant time that the browser's current `__Host-Http-bff_session` cookie still equals `transaction.PreviousGuestSessionId`. If it does not match (or is absent), the merge is skipped.
    - `IGuestUpgradeHandler` implementations must treat all guest data as untrusted input and apply the exact same schema validation and quotas as direct user writes.
 
 ## Consequences

@@ -24,8 +24,14 @@ public sealed class BffOptions
 {
     public const string SectionName = "Bff";
 
-    public string CookieSessionName { get; set; } = "__Host-bff_session";
-    public string CookieTxPrefix { get; set; } = "__Host-bff_tx_";
+    /// <summary>
+    /// Session cookie name. Must start with <c>__Host-Http-</c> (RFC 10017 section 6.1): on top of
+    /// __Host- (Secure, Path=/, no Domain), browsers refuse to let page script set such a cookie.
+    /// </summary>
+    public string CookieSessionName { get; set; } = "__Host-Http-bff_session";
+
+    /// <summary>Prefix of the per-login transaction cookies. Must start with <c>__Host-Http-</c>.</summary>
+    public string CookieTxPrefix { get; set; } = "__Host-Http-bff_tx_";
     public string CsrfHeaderName { get; set; } = "X-CSRF";
     public string CsrfHeaderValue { get; set; } = "1";
     public FetchMetadataPolicy FetchMetadata { get; set; } = FetchMetadataPolicy.FailClosed;

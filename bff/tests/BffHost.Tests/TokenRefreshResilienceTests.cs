@@ -57,7 +57,7 @@ public sealed class TokenRefreshResilienceTests : IAsyncLifetime
         factory.OidcHandler.RefreshFailure = CreateFailure(failure);
         factory.Clock.Advance(RefreshDueButTokenValid);
 
-        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={cookie}"]));
+        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.Equal(1, factory.OidcHandler.RefreshCallCount);
@@ -79,7 +79,7 @@ public sealed class TokenRefreshResilienceTests : IAsyncLifetime
         factory.OidcHandler.RefreshFailure = CreateFailure(failure);
         factory.Clock.Advance(TokenExpired);
 
-        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={cookie}"]));
+        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, res.StatusCode);
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -89,7 +89,7 @@ public sealed class TokenRefreshResilienceTests : IAsyncLifetime
 
         // Once the IdP recovers, the same session refreshes and proceeds.
         factory.OidcHandler.RefreshFailure = null;
-        using var recovered = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={cookie}"]));
+        using var recovered = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
         Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
     }
 
@@ -103,12 +103,12 @@ public sealed class TokenRefreshResilienceTests : IAsyncLifetime
         factory.OidcHandler.RefreshFailure = () => InProcessOidcHandler.OAuthError(HttpStatusCode.BadRequest, "invalid_grant");
         factory.Clock.Advance(RefreshDueButTokenValid);
 
-        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={cookie}"]));
+        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
 
         Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
         Assert.Contains("session_expired", await res.Content.ReadAsStringAsync(), StringComparison.Ordinal);
 
-        using var sessionRes = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={cookie}"]));
+        using var sessionRes = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={cookie}"]));
         var session = await sessionRes.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("anonymous", session.GetProperty("kind").GetString());
     }
@@ -123,7 +123,7 @@ public sealed class TokenRefreshResilienceTests : IAsyncLifetime
         factory.OidcHandler.RefreshFailure = CreateFailure("invalid_client");
         factory.Clock.Advance(RefreshDueButTokenValid);
 
-        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={cookie}"]));
+        using var res = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={cookie}"]));
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.Contains(
@@ -149,7 +149,7 @@ public sealed class TokenRefreshResilienceTests : IAsyncLifetime
 
     private static async Task AssertSessionStillAuthenticatedAsync(HttpClient client, string cookie)
     {
-        using var sessionRes = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={cookie}"]));
+        using var sessionRes = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={cookie}"]));
         var session = await sessionRes.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("authenticated", session.GetProperty("kind").GetString());
     }

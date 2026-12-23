@@ -2,7 +2,7 @@
 
 ## Overview
 
-A single-origin **Backend-for-Frontend (BFF)** built on **ASP.NET Core (`.NET 10`) + YARP** serves the Angular SPA, terminates all OAuth 2.0 / OIDC flows on the server, and translates an opaque **`SameSite=Strict` `HttpOnly` `__Host-` session cookie** into downstream API credentials. The browser **never** receives an OAuth token (`access_token`, `refresh_token`, `id_token`) or PKCE secret (`code_verifier`) — including on logout, where the BFF intentionally omits `id_token_hint`.
+A single-origin **Backend-for-Frontend (BFF)** built on **ASP.NET Core (`.NET 10`) + YARP** serves the Angular SPA, terminates all OAuth 2.0 / OIDC flows on the server, and translates an opaque **`SameSite=Strict` `HttpOnly` `__Host-Http-` session cookie** into downstream API credentials. The browser **never** receives an OAuth token (`access_token`, `refresh_token`, `id_token`) or PKCE secret (`code_verifier`) — including on logout, where the BFF intentionally omits `id_token_hint`.
 
 Authenticated users (interactive Authorization Code + PKCE `S256`), guest users (**lazy** or **eager** session creation), and **scoped session key/value storage** (for single-transaction or multi-transaction workflows) share one hardened server-side session model with atomic versioned mutations and strict isolation between server-trusted and browser-writable state.
 
@@ -18,7 +18,7 @@ Authenticated users (interactive Authorization Code + PKCE `S256`), guest users 
 flowchart LR
     subgraph Browser["Browser (Angular SPA + @angular-jig/bff-auth)"]
         SPA["Angular SPA - Standard HttpClient, zero tokens in JS or storage"]
-        Jar["Cookie Jar - __Host-bff_session (Strict, HttpOnly, Secure)"]
+        Jar["Cookie Jar - __Host-Http-bff_session (Strict, HttpOnly, Secure)"]
     end
 
     subgraph BFF["BFF Host (StrictBff.AspNetCore on .NET 10 + YARP)"]
@@ -57,7 +57,7 @@ sequenceDiagram
 
     SPA->>BFF: Same-origin GET /bff/login?returnUrl=/app (carries Guest cookie if present)
     BFF->>Store: Save AuthTransaction (state, txKey, code_verifier, nonce, prevGuestId, validated returnUrl, 5 min TTL, per-IP & global caps)
-    BFF-->>SPA: 302 to IdP /authorize + Set-Cookie __Host-bff_tx_{txKey} (Strict, HttpOnly)
+    BFF-->>SPA: 302 to IdP /authorize + Set-Cookie __Host-Http-bff_tx_{txKey} (Strict, HttpOnly)
 
     SPA->>IdP: Interactive login (PKCE S256)
     IdP-->>SPA: 302 to /bff/callback?code=...&state=...
@@ -65,12 +65,12 @@ sequenceDiagram
     BFF-->>SPA: 200 static trampoline + /bff/callback.js (no-store, no-referrer, strict CSP)
 
     SPA->>BFF: Same-origin POST /bff/callback/complete (code & state in body, X-CSRF: 1)
-    BFF->>Store: Atomic consume AuthTransaction by state, verify __Host-bff_tx_{txKey} in constant time
+    BFF->>Store: Atomic consume AuthTransaction by state, verify __Host-Http-bff_tx_{txKey} in constant time
     BFF->>IdP: Back-channel POST /token (code + code_verifier + client authentication)
     IdP-->>BFF: access_token, refresh_token, id_token
     BFF->>BFF: Validate id_token (iss, aud, exp, nonce, alg allowlist)
     BFF->>Store: Mint NEW sessionId, encrypt tokens, validated Guest merge, delete old Guest
-    BFF-->>SPA: 200 stored returnUrl + Set-Cookie __Host-bff_session (Strict) + clear tx cookie
+    BFF-->>SPA: 200 stored returnUrl + Set-Cookie __Host-Http-bff_session (Strict) + clear tx cookie
     SPA->>SPA: window.location.replace(returnUrl) after same-origin check
 ```
 
@@ -78,7 +78,7 @@ Trampoline invariants:
 
 - The HTML and script are completely static. Nothing from the query string — including `error` and `error_description` — is ever interpolated into the DOM.
 - Headers: `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
-- Each login transaction uses a unique cookie name `__Host-bff_tx_{txKey}` (where `txKey` is non-secret) so concurrent tabs can sign in without clobbering one another.
+- Each login transaction uses a unique cookie name `__Host-Http-bff_tx_{txKey}` (where `txKey` is non-secret) so concurrent tabs can sign in without clobbering one another.
 - Any completion attempt for a given `state` — successful or failed — atomically consumes and deletes the transaction.
 - `returnUrl` is read solely from the server-side transaction, never from the completion body, and the trampoline script verifies `new URL(returnUrl, location.origin).origin === location.origin` before navigating.
 
@@ -89,8 +89,8 @@ Trampoline invariants:
 ### 1. Zero Tokens in the Browser
 OAuth tokens are encrypted at rest in the session store (`IDataProtector` with a per-session purpose string) and attached exclusively on the server side by YARP. Concurrent requests share a per-session **single-flight refresh lock** (fixed 512-stripe semaphore pool on single-node deployments; distributed lock with TTL on multi-pod AKS) so Refresh Token Rotation never triggers reuse detection. If token unprotection fails after a key rotation or pod restart (`CryptographicException`), the BFF deletes the unreadable session and returns a clean `401 session_expired` rather than an unhandled `500`.
 
-### 2. 100% `SameSite=Strict` `__Host-` Cookies
-Every cookie issued by the BFF uses the `__Host-` prefix with `HttpOnly; Secure; SameSite=Strict; Path=/`. External deep links continue to work cleanly because the SPA shell (`index.html`) is served without requiring a cookie, and Angular's post-boot `GET /bff/session` call is same-origin. Cookie parsing matches exact cookie names and rejects requests carrying duplicate cookies of the same name.
+### 2. 100% `SameSite=Strict` `__Host-Http-` Cookies
+Every cookie issued by the BFF uses the `__Host-Http-` prefix with `HttpOnly; Secure; SameSite=Strict; Path=/`. External deep links continue to work cleanly because the SPA shell (`index.html`) is served without requiring a cookie, and Angular's post-boot `GET /bff/session` call is same-origin. Cookie parsing matches exact cookie names and rejects requests carrying duplicate cookies of the same name.
 
 ### 3. Lazy & Eager Guest Sessions with Bounded Allocation
 `GET /`, static SPA assets, and `GET /bff/session` are strictly read-only and never allocate sessions. `GET /bff/session` advertises `guestPolicy` (`lazy` or `eager`):
@@ -251,7 +251,7 @@ Server-sent streams use `fetch` with a `ReadableStream` rather than `EventSource
 
 ## Logout
 
-- **RP-initiated logout (`POST /bff/logout`)**: Guarded XHR. Deletes the session from the store, clears `__Host-bff_session`, revokes the refresh token via RFC 7009, closes active SignalR connections for that session, and returns the IdP `end_session_endpoint` URL.
+- **RP-initiated logout (`POST /bff/logout`)**: Guarded XHR. Deletes the session from the store, clears `__Host-Http-bff_session`, revokes the refresh token via RFC 7009, closes active SignalR connections for that session, and returns the IdP `end_session_endpoint` URL.
 - **Zero `id_token_hint`**: The end-session URL carries `client_id`, `post_logout_redirect_uri` (pointing to a static SPA route), and optional `logout_hint`, never `id_token_hint`. Where an IdP prompts for confirmation without `id_token_hint`, that prompt is the accepted UX trade-off to uphold zero tokens in browser URLs and history.
 - **Back-channel logout (`POST /bff/backchannel-logout`)**: Validates signature against cached JWKS with an explicit algorithm allowlist, checks `typ: logout+jwt` (when present), `iss`, `aud`, `iat`, `exp`, the back-channel logout `events` claim, absence of `nonce`, and presence of `sub`, `sid`, or both. Sessions are indexed independently by `sub` and by `sid`, so `sid`-only, `sub`-only, and `(sub, sid)` logout tokens all revoke matching sessions cleanly. A `jti` replay cache blocks token reuse, and unknown-`kid` JWKS refetches are throttled.
 - **Live SignalR connections**: Periodically re-validate session liveness so a revoked session cannot hold an open socket.
@@ -319,7 +319,7 @@ CI enforces three automated layers so regressions cannot silently weaken the sec
 | **Misconfigured Route Policy Exposure** | Strongly typed `BffApiPolicy` enum validated at startup with an exhaustive fail-closed `switch` (`default` → `AuthenticatedOnly`). |
 | **Downstream Audience / Client-Credentials Confusion** | Per-audience downstream tokens; APIs enforce `ValidateAudience = true`, `azp`, `sub`, and role policies; user endpoints refuse the BFF's app token (`sub == azp`). |
 | **Concurrent Write Clobbering & Refresh Rollback** | Atomic versioned session mutations (`BffSession.Version`) plus per-session single-flight refresh locking prevent parallel requests from erasing `WriteOnce` keys or rolling back rotated refresh tokens. |
-| **Subdomain Cookie Tossing / Takeover** | `__Host-` prefix; exact-name cookie reads with duplicate rejection; `same-site` requests rejected. |
+| **Subdomain Cookie Tossing / Takeover** | `__Host-Http-` prefix; exact-name cookie reads with duplicate rejection; `same-site` requests rejected. |
 | **Cookie Planting via Downstream API** | YARP strips `Set-Cookie` from all proxied downstream responses. |
 | **Open Redirect on Login** | `returnUrl` validated at `/bff/login`, stored server-side, and origin-checked again in the static trampoline script. |
 | **Clickjacking / UI Redressing** | `frame-ancestors 'none'` and `X-Frame-Options: DENY` on all HTML responses. |
@@ -339,6 +339,6 @@ CI enforces three automated layers so regressions cannot silently weaken the sec
 ## Production Rollout Checklist
 
 1. **Multi-pod distributed backing stores**: Register distributed implementations for `ISessionStore`, `IAuthTransactionStore`, `ISessionRefreshLock`, and `IJtiReplayCache` (e.g., Redis) and configure a shared, Key Vault-encrypted Data Protection key ring.
-2. **Ingress & proxy alignment**: Configure `ForwardedHeaders` with exact `KnownProxies` / `KnownNetworks`, set `Bff:PublicOrigin` and pinned `AllowedHosts`, bypass CDN caching for `/bff/*` and `/api/*`, and confirm ingress handling of `__Host-` cookies.
+2. **Ingress & proxy alignment**: Configure `ForwardedHeaders` with exact `KnownProxies` / `KnownNetworks`, set `Bff:PublicOrigin` and pinned `AllowedHosts`, bypass CDN caching for `/bff/*` and `/api/*`, and confirm ingress handling of `__Host-Http-` cookies.
 3. **Production IdP verification**: Confirm `logout_hint` behavior without `id_token_hint`, per-audience token exchange (RFC 8693) or resource-scoped tokens, and `private_key_jwt` client authentication.
 4. **Capacity tuning & browser hardening follow-ups**: Tune session timeouts, guest TTLs, per-IP login caps, and global caps against production traffic, and enable Trusted Types (`require-trusted-types-for 'script'`) + third-party SRI once SPA sinks are audited.

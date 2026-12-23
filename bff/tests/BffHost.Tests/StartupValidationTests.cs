@@ -76,6 +76,19 @@ public sealed class StartupValidationTests : IAsyncLifetime
         Assert.NotNull(client);
     }
 
+    [Theory]
+    [InlineData("Bff:CookieSessionName", "__Host-bff_session")]
+    [InlineData("Bff:CookieSessionName", "bff_session")]
+    [InlineData("Bff:CookieTxPrefix", "__Host-bff_tx_")]
+    public void Startup_RejectsCookieNamesWithoutTheHostHttpPrefix(string key, string name)
+    {
+        // RFC 10017 section 6.1: __Host-Http- also stops page script from setting the cookie.
+        var error = AssertStartupFails("Production", new Dictionary<string, string?> { [key] = name });
+
+        Assert.Contains("__Host-Http-", error.Message, StringComparison.Ordinal);
+        Assert.Contains(key, error.Message, StringComparison.Ordinal);
+    }
+
     private InvalidOperationException AssertStartupFails(string environment, Dictionary<string, string?> extraConfig)
     {
         using var factory = new BffTestAppFactory(
