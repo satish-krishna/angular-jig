@@ -59,6 +59,11 @@
     </div>
   </div>
 
+  <!-- The write dialogs go away with the write controls when a 401 ends the session, so say why the save failed here too. -->
+  @if (!vm.canWrite() && vm.saveError(); as message) {
+    <hlm-field-error>{{ message }}</hlm-field-error>
+  }
+
   @if (vm.removeError(); as message) {
     <hlm-field-error>{{ message }}</hlm-field-error>
   }

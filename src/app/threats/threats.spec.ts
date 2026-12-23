@@ -1,8 +1,9 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { AuthSessionService } from '@angular-jig/bff-auth';
+import { AuthSessionService, bffHttpInterceptor } from '@angular-jig/bff-auth';
 import type { Threat } from '../threat/threat.schema';
 import { Threats } from './threats';
 import { ThreatsViewModel } from './threats.view-model';
@@ -93,5 +94,38 @@ describe('Threats screen wiring', () => {
     expect(root.querySelector('[data-testid="edit-threat"]')).toBeNull();
     expect(root.querySelector('[data-testid="create-threat"]')).toBeNull();
     expect(root.querySelector('[aria-label^="Delete"]')).toBeNull();
+  });
+
+  it('still shows why a save failed when the 401 turns the session anonymous and removes the write controls', async () => {
+    // The interceptor refreshes the session on a 401; the expired session then reads as signed out.
+    const session = signal(true);
+    await TestBed.configureTestingModule({
+      imports: [Threats],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(withInterceptors([bffHttpInterceptor])),
+        provideHttpClientTesting(),
+        {
+          provide: AuthSessionService,
+          useValue: { isAuthenticated: () => session(), refreshSessionState: async () => session.set(false) },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(Threats);
+    TestBed.tick();
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/threats').flush(THREATS);
+    http.expectOne('/api/missions').flush([]);
+    await fixture.whenStable();
+
+    const vm = fixture.debugElement.injector.get(ThreatsViewModel);
+    vm.startCreate();
+    const pending = vm.save({ designation: 'X', category: 'Rogue', level: 'Low', status: 'Active', location: 'Y', firstSeenOn: '2026-09-05', notes: '' }, { close: () => undefined });
+    http.expectOne({ method: 'POST', url: '/api/threats' }).flush(null, { status: 401, statusText: 'Unauthorized' });
+    await pending;
+    await fixture.whenStable();
+
+    expect(session()).toBe(false);
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Sign in to make changes.');
   });
 });
