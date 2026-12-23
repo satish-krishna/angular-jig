@@ -1,11 +1,13 @@
 import {
   ApplicationConfig,
+  provideAppInitializer,
   provideBrowserGlobalErrorListeners,
 } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import { provideSpartanHlm } from '@spartan-ng/helm/utils';
 import { provideIcons } from '@ng-icons/core';
 import {
+  lucideHouse,
   lucideLayoutDashboard,
   lucideUsers,
   lucideTarget,
@@ -36,15 +38,15 @@ import { routes } from './app.routes';
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
+    // Zod must be told not to use eval before any schema exists; see zod-config.ts.
+    provideAppInitializer(() => import('./zod-config')),
     provideBffAuth({
       signInRoute: '/sign-in',
-      allowLoopbackStandalone: true,
-      standaloneDisplayName: 'Hero Command',
-      standaloneSubtext: 'admin@heroops.local',
     }),
     provideRouter(routes),
     provideSpartanHlm(),
     provideIcons({
+      lucideHouse,
       lucideLayoutDashboard,
       lucideUsers,
       lucideTarget,

@@ -8,8 +8,12 @@
   @apply flex items-center justify-between;
 }
 
-.roster__label {
-  @apply sr-only;
+.roster__filters {
+  @apply grid gap-4 sm:grid-cols-3;
+}
+
+.roster__field {
+  @apply flex flex-col gap-2;
 }
 
 .roster__table {

@@ -6,7 +6,7 @@
       <div hlmSidebarHeader>
         <div class="app__brand">
           <hlm-avatar variant="filled-square" />
-          <span hlmLarge>Hero Ops</span>
+          <span hlmLarge>{{ vm.appName }}</span>
         </div>
       </div>
 
@@ -14,54 +14,22 @@
       <div hlmSidebarContent>
         <div hlmSidebarGroup>
           <ul hlmSidebarMenu>
-            <li hlmSidebarMenuItem>
-              <a
-                hlmSidebarMenuButton
-                routerLink="/dashboard"
-                routerLinkActive #rlaDashboard="routerLinkActive"
-                [isActive]="rlaDashboard.isActive"
-                [attr.aria-current]="rlaDashboard.isActive ? 'page' : null"
-                [routerLinkActiveOptions]="{ exact: true }"
-              >
-                <ng-icon hlmIcon name="lucideLayoutDashboard" />
-                <span>Dashboard</span>
-              </a>
-            </li>
-
-            <li hlmSidebarMenuItem>
-              <a hlmSidebarMenuButton routerLink="/roster" routerLinkActive #rlaRoster="routerLinkActive" [isActive]="rlaRoster.isActive" [attr.aria-current]="rlaRoster.isActive ? 'page' : null" [routerLinkActiveOptions]="{ exact: true }">
-                <ng-icon hlmIcon name="lucideUsers" />
-                <span>Roster</span>
-              </a>
-            </li>
-
-            <li hlmSidebarMenuItem>
-              <a hlmSidebarMenuButton routerLink="/missions" routerLinkActive #rlaMissions="routerLinkActive" [isActive]="rlaMissions.isActive" [attr.aria-current]="rlaMissions.isActive ? 'page' : null">
-                <ng-icon hlmIcon name="lucideTarget" />
-                <span>Missions</span>
-              </a>
-            </li>
-
-            <li hlmSidebarMenuItem>
-              <a hlmSidebarMenuButton routerLink="/threats" routerLinkActive #rlaThreats="routerLinkActive" [isActive]="rlaThreats.isActive" [attr.aria-current]="rlaThreats.isActive ? 'page' : null">
-                <ng-icon hlmIcon name="lucideShieldAlert" />
-                <span>Threats</span>
-              </a>
-            </li>
-
-            <li hlmSidebarMenuItem>
-              <a hlmSidebarMenuButton routerLink="/recruit" routerLinkActive #rlaRecruit="routerLinkActive" [isActive]="rlaRecruit.isActive" [attr.aria-current]="rlaRecruit.isActive ? 'page' : null">
-                <ng-icon hlmIcon name="lucideUserPlus" />
-                <span>Recruit</span>
-              </a>
-            </li>
-
-            <li hlmSidebarMenuItem>
-              <a hlmSidebarMenuButton routerLink="/settings" routerLinkActive #rlaSettings="routerLinkActive" [isActive]="rlaSettings.isActive" [attr.aria-current]="rlaSettings.isActive ? 'page' : null">
-                <ng-icon hlmIcon name="lucideSettings" />
-                <span>Settings</span>
-              </a>
-            </li>
+            @for (item of vm.navItems; track item.route) {
+              <li hlmSidebarMenuItem>
+                <a
+                  hlmSidebarMenuButton
+                  [routerLink]="item.route"
+                  routerLinkActive
+                  #rla="routerLinkActive"
+                  [isActive]="rla.isActive"
+                  [attr.aria-current]="rla.isActive ? 'page' : null"
+                  [routerLinkActiveOptions]="{ exact: item.exact }"
+                >
+                  <ng-icon hlmIcon [name]="item.icon" />
+                  <span>{{ item.label }}</span>
+                </a>
+              </li>
+            }
           </ul>
         </div>
       </div>
@@ -88,13 +56,13 @@
       <!-- Left: Mobile menu trigger + breadcrumb -->
       <div class="app__topbar-start">
         <button hlmSidebarTrigger aria-label="Toggle sidebar"></button>
-        <span hlmMuted>Hero Ops Console</span>
+        <span hlmMuted>{{ vm.appName }} Console</span>
       </div>
 
       <!-- Right: Search, notifications, theme, auth, avatar -->
       <div class="app__topbar-end">
         <!-- Search icon -->
-        <button hlmBtn size="icon" variant="ghost" [title]="'Search heroes'" hlmTooltip side="bottom" aria-label="Search heroes">
+        <button hlmBtn size="icon" variant="ghost" [title]="'Search'" hlmTooltip side="bottom" aria-label="Search">
           <ng-icon hlmIcon name="lucideSearch" />
         </button>
 

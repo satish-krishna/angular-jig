@@ -37,19 +37,16 @@ export class AuthSessionService {
 
   private readonly state = signal<AuthSessionState>(this.initialState);
   private readonly justLoggedOut = signal(false);
-  private readonly notice = signal<string | null>(null);
   private refreshInFlight: Promise<void> | null = null;
 
   readonly kind = computed(() => this.state().kind);
   readonly isAuthenticated = computed(() => this.state().kind === 'authenticated');
   readonly isGuest = computed(() => this.state().kind === 'guest');
   readonly isAnonymous = computed(() => this.state().kind === 'anonymous');
-  readonly isStandalone = computed(() => this.state().kind === 'standalone');
   readonly user = computed(() => this.state().user);
   readonly guestId = computed(() => this.state().guestId);
   readonly guestPolicy = computed(() => this.state().guestPolicy);
   readonly bffUnavailable = computed(() => this.state().bffUnavailable);
-  readonly statusNotice = computed(() => this.notice());
 
   readonly displayName = computed(() => {
     const current = this.state();
@@ -58,9 +55,6 @@ export class AuthSessionService {
     }
     if (current.kind === 'guest') {
       return 'Guest Operator';
-    }
-    if (current.kind === 'standalone') {
-      return this.config.standaloneDisplayName;
     }
     return 'Visitor';
   });
@@ -72,9 +66,6 @@ export class AuthSessionService {
     }
     if (current.kind === 'guest') {
       return current.guestId ? `Guest · ${current.guestId.slice(0, 14)}` : 'Guest session';
-    }
-    if (current.kind === 'standalone') {
-      return this.config.standaloneSubtext;
     }
     return current.bffUnavailable ? 'Auth service unavailable' : 'Not signed in';
   });
@@ -103,22 +94,12 @@ export class AuthSessionService {
   }
 
   login(returnUrl?: string): void {
-    if (this.isStandalone()) {
-      this.notice.set('Running in offline standalone preview (start BFF host for OAuth PKCE login).');
-      return;
-    }
-
     const target = normalizeLocalReturnUrl(returnUrl ?? this.currentPath());
     const loginPath = `${this.state().loginUrl}?returnUrl=${encodeURIComponent(target)}`;
     this.view?.location.assign(loginPath);
   }
 
   async startGuest(): Promise<boolean> {
-    if (this.isStandalone()) {
-      this.notice.set('Guest sessions are managed by the BFF host when running with the backend.');
-      return true;
-    }
-
     const fetchFn = this.view?.fetch?.bind(this.view);
     if (!fetchFn) return false;
 
@@ -138,7 +119,6 @@ export class AuthSessionService {
 
       const payload = (await response.json()) as BffSessionResponse;
       this.justLoggedOut.set(false);
-      this.notice.set(null);
       this.applyBffPayload(payload);
       return true;
     } catch {
@@ -148,11 +128,6 @@ export class AuthSessionService {
   }
 
   async logout(): Promise<void> {
-    if (this.isStandalone()) {
-      this.notice.set('Running in offline standalone preview (no active BFF session).');
-      return;
-    }
-
     const fetchFn = this.view?.fetch?.bind(this.view);
     if (!fetchFn) return;
 
@@ -186,10 +161,7 @@ export class AuthSessionService {
 
   private async fetchSessionState(allowEagerGuest: boolean): Promise<void> {
     const fetchFn = this.view?.fetch?.bind(this.view);
-    if (!fetchFn) {
-      this.enterStandaloneIfAllowed();
-      return;
-    }
+    if (!fetchFn) return;
 
     try {
       const response = await fetchFn(`${this.basePath}/session`, {
@@ -215,19 +187,6 @@ export class AuthSessionService {
         ) {
           await this.startGuest();
         }
-        return;
-      }
-
-      if (
-        response.ok &&
-        contentType.includes('text/html') &&
-        this.config.allowLoopbackStandalone &&
-        this.isLoopbackHost()
-      ) {
-        this.state.set({
-          ...this.initialState,
-          kind: 'standalone',
-        });
         return;
       }
 
@@ -405,17 +364,6 @@ export class AuthSessionService {
       guestUpgradeStatus: payload.guestUpgradeStatus ?? null,
       bffUnavailable: false,
     });
-  }
-
-  private enterStandaloneIfAllowed(): void {
-    if (this.config.allowLoopbackStandalone && this.isLoopbackHost()) {
-      this.state.set({ ...this.initialState, kind: 'standalone' });
-    }
-  }
-
-  private isLoopbackHost(): boolean {
-    const hostname = this.view?.location?.hostname ?? '';
-    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1';
   }
 
   private currentPath(): string {

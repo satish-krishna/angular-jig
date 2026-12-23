@@ -10,10 +10,6 @@
         <p hlmSmall>{{ error }}</p>
       }
 
-      @if (vm.statusNotice(); as notice) {
-        <p hlmMuted>{{ notice }}</p>
-      }
-
       <div class="sign-in__actions">
         <button hlmBtn type="button" (click)="vm.signIn()">
           <ng-icon hlmIcon name="lucideLogIn" />

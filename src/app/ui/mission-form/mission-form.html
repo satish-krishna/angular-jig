@@ -2,7 +2,12 @@
   <hlm-field-group>
     <hlm-field>
       <label hlmFieldLabel for="codename">{{ meta['codename'].label }}</label>
-      <input hlmInput id="codename" [formField]="missionForm.codename" [placeholder]="meta['codename'].placeholder ?? ''" />
+      <input
+        hlmInput
+        id="codename"
+        [formField]="missionForm.codename"
+        [placeholder]="meta['codename'].placeholder ?? ''"
+      />
       @for (error of missionForm.codename().errors(); track error) {
         <hlm-field-error [validator]="error.kind">{{ error.message }}</hlm-field-error>
       }
@@ -10,7 +15,12 @@
 
     <hlm-field>
       <label hlmFieldLabel for="objective">{{ meta['objective'].label }}</label>
-      <input hlmInput id="objective" [formField]="missionForm.objective" [placeholder]="meta['objective'].placeholder ?? ''" />
+      <input
+        hlmInput
+        id="objective"
+        [formField]="missionForm.objective"
+        [placeholder]="meta['objective'].placeholder ?? ''"
+      />
       @for (error of missionForm.objective().errors(); track error) {
         <hlm-field-error [validator]="error.kind">{{ error.message }}</hlm-field-error>
       }
@@ -37,15 +47,25 @@
     </hlm-field>
 
     <hlm-field>
+      <label hlmFieldLabel class="mission-form__switch">
+        <hlm-switch [formField]="missionForm.priority" />
+        {{ meta['priority'].label }}
+      </label>
+      @for (error of missionForm.priority().errors(); track error) {
+        <hlm-field-error [validator]="error.kind">{{ error.message }}</hlm-field-error>
+      }
+    </hlm-field>
+
+    <hlm-field>
       <label hlmFieldLabel for="threatId">{{ meta['threatId'].label }}</label>
-      <hlm-select [formField]="missionForm.threatId" [itemToString]="threatToString">
+      <hlm-select [formField]="missionForm.threatId" [itemToString]="threatIdToString">
         <hlm-select-trigger buttonId="threatId" width="full">
           <hlm-select-value [placeholder]="meta['threatId'].placeholder ?? ''" />
         </hlm-select-trigger>
         <hlm-select-content *hlmSelectPortal>
           <hlm-select-group>
             <hlm-select-label>{{ meta['threatId'].label }}</hlm-select-label>
-            @for (option of threatOptions(); track option.value) {
+            @for (option of threatIdOptions(); track option.value) {
               <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
             }
           </hlm-select-group>
@@ -58,7 +78,12 @@
 
     <hlm-field>
       <label hlmFieldLabel for="startedOn">{{ meta['startedOn'].label }}</label>
-      <input hlmInput id="startedOn" [formField]="missionForm.startedOn" [placeholder]="meta['startedOn'].placeholder ?? ''" />
+      <input
+        hlmInput
+        id="startedOn"
+        [formField]="missionForm.startedOn"
+        [placeholder]="meta['startedOn'].placeholder ?? ''"
+      />
       @for (error of missionForm.startedOn().errors(); track error) {
         <hlm-field-error [validator]="error.kind">{{ error.message }}</hlm-field-error>
       }
@@ -78,18 +103,8 @@
       }
     </hlm-field>
 
-    <hlm-field>
-      <label hlmFieldLabel class="mission-form__priority">
-        <hlm-switch [formField]="missionForm.priority" />
-        {{ meta['priority'].label }}
-      </label>
-      @for (error of missionForm.priority().errors(); track error) {
-        <hlm-field-error [validator]="error.kind">{{ error.message }}</hlm-field-error>
-      }
-    </hlm-field>
-
     <hlm-field orientation="horizontal">
-      <button hlmBtn type="submit">{{ submitLabel() }}</button>
+      <button hlmBtn type="submit" [disabled]="saving()">{{ submitLabel() }}</button>
       <button hlmBtn type="button" variant="outline" (click)="cancel.emit()">Cancel</button>
     </hlm-field>
   </hlm-field-group>

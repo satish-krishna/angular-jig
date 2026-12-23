@@ -2,7 +2,12 @@
   <hlm-field-group>
     <hlm-field>
       <label hlmFieldLabel for="name">{{ meta['name'].label }}</label>
-      <input hlmInput id="name" [formField]="heroForm.name" [placeholder]="meta['name'].placeholder ?? ''" />
+      <input
+        hlmInput
+        id="name"
+        [formField]="heroForm.name"
+        [placeholder]="meta['name'].placeholder ?? ''"
+      />
       @for (error of heroForm.name().errors(); track error) {
         <hlm-field-error [validator]="error.kind">{{ error.message }}</hlm-field-error>
       }
@@ -10,7 +15,12 @@
 
     <hlm-field>
       <label hlmFieldLabel for="alias">{{ meta['alias'].label }}</label>
-      <input hlmInput id="alias" [formField]="heroForm.alias" [placeholder]="meta['alias'].placeholder ?? ''" />
+      <input
+        hlmInput
+        id="alias"
+        [formField]="heroForm.alias"
+        [placeholder]="meta['alias'].placeholder ?? ''"
+      />
       @for (error of heroForm.alias().errors(); track error) {
         <hlm-field-error [validator]="error.kind">{{ error.message }}</hlm-field-error>
       }
@@ -59,7 +69,7 @@
     </hlm-field>
 
     <hlm-field orientation="horizontal">
-      <button hlmBtn type="submit">{{ submitLabel() }}</button>
+      <button hlmBtn type="submit" [disabled]="saving()">{{ submitLabel() }}</button>
       <button hlmBtn type="button" variant="outline" (click)="cancel.emit()">Cancel</button>
     </hlm-field>
   </hlm-field-group>

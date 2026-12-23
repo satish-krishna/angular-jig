@@ -2,6 +2,7 @@ import { Injectable, computed, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { AuthSessionService, normalizeLocalReturnUrl } from '@angular-jig/bff-auth';
+import { APP_NAME } from '../app-name';
 
 @Injectable()
 export class SignInViewModel {
@@ -16,7 +17,7 @@ export class SignInViewModel {
   );
 
   readonly heading = computed(() =>
-    this.auth.isGuest() ? 'Upgrade to an operator account' : 'Sign in to Hero Ops',
+    this.auth.isGuest() ? 'Upgrade to an operator account' : `Sign in to ${APP_NAME}`,
   );
 
   readonly subtitle = computed(() =>
@@ -30,8 +31,6 @@ export class SignInViewModel {
     if (!code) return null;
     return `Sign-in did not complete (${code}). Please try again.`;
   });
-
-  readonly statusNotice = computed(() => this.auth.statusNotice());
 
   readonly canContinueAsGuest = computed(
     () =>

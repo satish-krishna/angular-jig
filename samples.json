@@ -1,0 +1,36 @@
+{
+  "samples": [
+    {
+      "name": "heroes",
+      "specs": ["specs/hero.json", "specs/mission.json", "specs/threat.json"],
+      "paths": [
+        "src/app/dashboard",
+        "src/app/hero",
+        "src/app/hero-detail",
+        "src/app/mission",
+        "src/app/missions",
+        "src/app/recruit",
+        "src/app/roster",
+        "src/app/threat",
+        "src/app/threats",
+        "src/app/ui/hero-card",
+        "src/app/ui/hero-form",
+        "src/app/ui/mission-form",
+        "src/app/ui/power-meter",
+        "src/app/ui/stat-tile",
+        "src/app/ui/threat-form",
+        "bff/src/AppApi/Contracts/hero.schema.json",
+        "bff/src/AppApi/Contracts/mission.schema.json",
+        "bff/src/AppApi/Contracts/threat.schema.json",
+        "bff/src/AppApi/Entities/Heroes",
+        "bff/src/AppApi/Entities/Missions",
+        "bff/src/AppApi/Entities/Threats",
+        "bff/tests/BffHost.Tests/Entities/HeroesTests.cs",
+        "bff/tests/BffHost.Tests/Entities/MissionsTests.cs",
+        "bff/tests/BffHost.Tests/Entities/ThreatsTests.cs"
+      ],
+      "routes": ["roster", "detail/:id", "recruit", "missions", "threats", "dashboard"],
+      "navLabels": ["Dashboard", "Roster", "Missions", "Threats", "Recruit"]
+    }
+  ]
+}

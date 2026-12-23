@@ -16,8 +16,6 @@ describe('PreferencesService', () => {
   it('defaults to following the system theme', () => {
     const service = TestBed.inject(PreferencesService);
     expect(service.theme()).toBe('system');
-    expect(service.rosterSort()).toBe('power');
-    expect(service.rosterStatus()).toBe('all');
     expect(service.compactTables()).toBe(false);
   });
 
@@ -37,17 +35,13 @@ describe('PreferencesService', () => {
   });
 
   it('falls back to defaults when stored data is corrupt', () => {
-    localStorage.setItem('hero-ops-console.preferences', 'not json');
+    localStorage.setItem('app.preferences', 'not json');
     expect(TestBed.inject(PreferencesService).theme()).toBe('system');
   });
 
-  it('records the other preferences', () => {
+  it('records the compact tables preference', () => {
     const service = TestBed.inject(PreferencesService);
-    service.setRosterSort('name');
-    service.setRosterStatus('Injured');
     service.setCompactTables(true);
-    expect(service.rosterSort()).toBe('name');
-    expect(service.rosterStatus()).toBe('Injured');
     expect(service.compactTables()).toBe(true);
   });
 });

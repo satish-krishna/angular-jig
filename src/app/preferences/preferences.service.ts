@@ -1,23 +1,17 @@
 import { DOCUMENT } from '@angular/common';
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
-import type { HeroStatus } from '../hero/hero.model';
 
 export type ThemeChoice = 'light' | 'dark' | 'system';
-export type RosterSort = 'power' | 'name' | 'status';
 
 export interface Preferences {
   theme: ThemeChoice;
-  rosterSort: RosterSort;
-  rosterStatus: HeroStatus | 'all';
   compactTables: boolean;
 }
 
-const STORAGE_KEY = 'hero-ops-console.preferences';
+const STORAGE_KEY = 'app.preferences';
 
 const DEFAULTS: Preferences = {
   theme: 'system',
-  rosterSort: 'power',
-  rosterStatus: 'all',
   compactTables: false,
 };
 
@@ -34,8 +28,6 @@ export class PreferencesService {
   private readonly systemPrefersDark = signal(this.matchDark()?.matches ?? false);
 
   readonly theme = computed(() => this.stored().theme);
-  readonly rosterSort = computed(() => this.stored().rosterSort);
-  readonly rosterStatus = computed(() => this.stored().rosterStatus);
   readonly compactTables = computed(() => this.stored().compactTables);
 
   // Three states, not a boolean: only a distinct 'system' can express "the user
@@ -55,14 +47,6 @@ export class PreferencesService {
 
   setTheme(theme: ThemeChoice): void {
     this.patch({ theme });
-  }
-
-  setRosterSort(rosterSort: RosterSort): void {
-    this.patch({ rosterSort });
-  }
-
-  setRosterStatus(rosterStatus: HeroStatus | 'all'): void {
-    this.patch({ rosterStatus });
   }
 
   setCompactTables(compactTables: boolean): void {

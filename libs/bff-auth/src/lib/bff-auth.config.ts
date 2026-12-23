@@ -11,16 +11,6 @@ export interface BffAuthConfig {
   readonly csrfHeaderValue: string;
   /** Angular route used when guards redirect unauthenticated or anonymous visitors (default: '/sign-in'). */
   readonly signInRoute: string;
-  /**
-   * When true, receiving 200 text/html from /bff/session on loopback (127.0.0.1/localhost)
-   * enters offline standalone preview mode for static dev/Playwright harnesses.
-   * Non-loopback hosts always fail closed regardless of this setting.
-   */
-  readonly allowLoopbackStandalone: boolean;
-  /** Display name shown when in loopback standalone preview mode. */
-  readonly standaloneDisplayName: string;
-  /** Subtext shown when in loopback standalone preview mode. */
-  readonly standaloneSubtext: string;
 }
 
 export const DEFAULT_BFF_AUTH_CONFIG: BffAuthConfig = {
@@ -29,9 +19,6 @@ export const DEFAULT_BFF_AUTH_CONFIG: BffAuthConfig = {
   csrfHeaderName: 'X-CSRF',
   csrfHeaderValue: '1',
   signInRoute: '/sign-in',
-  allowLoopbackStandalone: false,
-  standaloneDisplayName: 'Local Preview',
-  standaloneSubtext: 'Standalone mode',
 };
 
 export const BFF_AUTH_CONFIG = new InjectionToken<BffAuthConfig>('BFF_AUTH_CONFIG', {

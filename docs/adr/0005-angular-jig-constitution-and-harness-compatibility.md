@@ -38,6 +38,8 @@ Structure the Angular BFF client layer to satisfy both the 28-rule constitution 
 
 ### 2. Loopback-only `standalone` mode for the untouched Playwright harness (fail-closed elsewhere)
 
+> **Superseded.** The standalone mode, its config options (`allowLoopbackStandalone`, `standaloneDisplayName`, `standaloneSubtext`) and `isStandalone` were removed when the sample screens moved onto the API. On loopback with no BFF session the app is signed out, exactly as on any other host. The text below is the historical record.
+
 When `AuthSessionService.bootstrap()` calls `GET /bff/session`:
 
 - **`200 OK` with `Content-Type: application/json`**: Real **BFF mode**. Session state (`anonymous` | `guest` | `authenticated`) comes strictly from `BffHost`.

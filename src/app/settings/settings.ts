@@ -18,18 +18,4 @@ export class Settings {
 
   protected readonly themeToString = (value: string) =>
     this.vm.themeOptions.find((option) => option.value === value)?.label ?? '';
-
-  protected readonly sortToString = (value: string) =>
-    this.vm.sortOptions.find((option) => option.value === value)?.label ?? '';
-
-  protected readonly statusToString = (value: string) => {
-    const statusOptions = [
-      { value: 'all', label: 'All statuses' },
-      { value: 'Active', label: 'Active' },
-      { value: 'Injured', label: 'Injured' },
-      { value: 'Reserve', label: 'Reserve' },
-      { value: 'MIA', label: 'MIA' },
-    ];
-    return statusOptions.find((option) => option.value === value)?.label ?? '';
-  };
 }

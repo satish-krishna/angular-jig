@@ -23,7 +23,6 @@ export const appConfig: ApplicationConfig = {
   providers: [
     provideBffAuth({
       signInRoute: '/sign-in',
-      allowLoopbackStandalone: true,
     }),
     provideRouter(routes),
   ],

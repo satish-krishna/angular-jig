@@ -7,5 +7,8 @@ public static class EntityRegistry
 {
     public static void AddEntities(IServiceCollection services)
     {
+        services.AddSingleton<IEntityModule, Heroes.HeroModule>();
+        services.AddSingleton<IEntityModule, Missions.MissionModule>();
+        services.AddSingleton<IEntityModule, Threats.ThreatModule>();
     }
 }

@@ -5,6 +5,7 @@ import { HlmBadgeImports } from '@spartan-ng/helm/badge';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmCardImports } from '@spartan-ng/helm/card';
 import { HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmIconImports } from '@spartan-ng/helm/icon';
 import { HlmInputImports } from '@spartan-ng/helm/input';
 import { HlmLabelImports } from '@spartan-ng/helm/label';
@@ -23,6 +24,7 @@ import { MissionsViewModel } from './missions.view-model';
     HlmButtonImports,
     HlmCardImports,
     HlmDialogImports,
+    HlmFieldImports,
     HlmIconImports,
     HlmInputImports,
     HlmLabelImports,

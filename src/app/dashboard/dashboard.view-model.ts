@@ -1,4 +1,5 @@
 import { Injectable, computed, inject } from '@angular/core';
+import { keepWhileLoading } from '../data/keep-while-loading';
 import { HeroService } from '../hero/hero.service';
 import { MissionService } from '../mission/mission.service';
 import { ThreatService } from '../threat/threat.service';
@@ -10,11 +11,22 @@ export class DashboardViewModel {
   private readonly threatService = inject(ThreatService);
 
   readonly heroes = this.heroService.heroes;
+  // The missions list reloads when a hero or threat changes; keep the count steady meanwhile.
+  private readonly missions = keepWhileLoading(this.missionService.missions, this.missionService.loading);
+
+  readonly loading = computed(
+    () => this.heroService.loading() || this.missionService.loading() || this.threatService.loading(),
+  );
+
+  /** The first load failure among the three lists, or null. */
+  readonly loadError = computed(
+    () => this.heroService.error() ?? this.missionService.error() ?? this.threatService.error(),
+  );
 
   readonly totalHeroes = computed(() => this.heroes().length);
 
   readonly activeMissions = computed(
-    () => this.missionService.missions().filter((m) => m.status === 'Active').length,
+    () => this.missions().filter((m) => m.status === 'Active').length,
   );
 
   readonly threats = computed(

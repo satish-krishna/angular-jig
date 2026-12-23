@@ -1,0 +1,189 @@
+{
+  "entity": "Hero",
+  "plural": "heroes",
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Name",
+        "control": "text",
+        "placeholder": "Hero name"
+      },
+      "alias": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Alias",
+        "control": "text",
+        "placeholder": "Hero alias"
+      },
+      "powerClass": {
+        "type": "string",
+        "enum": ["Aerial", "Energy", "Psionic", "Tech", "Mutant", "Cosmic", "Enhanced"],
+        "label": "Power Class",
+        "control": "select",
+        "placeholder": "Select a power class",
+        "options": [
+          {
+            "value": "Aerial",
+            "label": "Aerial"
+          },
+          {
+            "value": "Energy",
+            "label": "Energy"
+          },
+          {
+            "value": "Psionic",
+            "label": "Psionic"
+          },
+          {
+            "value": "Tech",
+            "label": "Tech"
+          },
+          {
+            "value": "Mutant",
+            "label": "Mutant"
+          },
+          {
+            "value": "Cosmic",
+            "label": "Cosmic"
+          },
+          {
+            "value": "Enhanced",
+            "label": "Enhanced"
+          }
+        ]
+      },
+      "power": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 100,
+        "label": "Power Index",
+        "control": "number"
+      },
+      "status": {
+        "default": "Active",
+        "type": "string",
+        "enum": ["Active", "Injured", "Reserve", "MIA"]
+      },
+      "clearanceTier": {
+        "default": "Tier4",
+        "type": "string",
+        "enum": ["Tier1", "Tier2", "Tier3", "Tier4"]
+      },
+      "missionsRun": {
+        "default": 0,
+        "type": "number",
+        "minimum": 0
+      },
+      "successRate": {
+        "default": 0,
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "threatsFaced": {
+        "default": 0,
+        "type": "number",
+        "minimum": 0
+      },
+      "bio": {
+        "type": "string",
+        "label": "Bio",
+        "control": "textarea",
+        "placeholder": "Origin story"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "alias",
+      "powerClass",
+      "power",
+      "status",
+      "clearanceTier",
+      "missionsRun",
+      "successRate",
+      "threatsFaced",
+      "bio"
+    ],
+    "additionalProperties": false
+  },
+  "write": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Name",
+        "control": "text",
+        "placeholder": "Hero name"
+      },
+      "alias": {
+        "type": "string",
+        "minLength": 1,
+        "label": "Alias",
+        "control": "text",
+        "placeholder": "Hero alias"
+      },
+      "powerClass": {
+        "type": "string",
+        "enum": ["Aerial", "Energy", "Psionic", "Tech", "Mutant", "Cosmic", "Enhanced"],
+        "label": "Power Class",
+        "control": "select",
+        "placeholder": "Select a power class",
+        "options": [
+          {
+            "value": "Aerial",
+            "label": "Aerial"
+          },
+          {
+            "value": "Energy",
+            "label": "Energy"
+          },
+          {
+            "value": "Psionic",
+            "label": "Psionic"
+          },
+          {
+            "value": "Tech",
+            "label": "Tech"
+          },
+          {
+            "value": "Mutant",
+            "label": "Mutant"
+          },
+          {
+            "value": "Cosmic",
+            "label": "Cosmic"
+          },
+          {
+            "value": "Enhanced",
+            "label": "Enhanced"
+          }
+        ]
+      },
+      "power": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 100,
+        "label": "Power Index",
+        "control": "number"
+      },
+      "bio": {
+        "type": "string",
+        "label": "Bio",
+        "control": "textarea",
+        "placeholder": "Origin story"
+      }
+    },
+    "required": ["name", "alias", "powerClass", "power", "bio"],
+    "additionalProperties": false
+  }
+}

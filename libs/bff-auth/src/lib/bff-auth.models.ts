@@ -1,4 +1,4 @@
-export type SessionKind = 'anonymous' | 'guest' | 'authenticated' | 'standalone';
+export type SessionKind = 'anonymous' | 'guest' | 'authenticated';
 
 export interface GuestPolicy {
   readonly enabled: boolean;

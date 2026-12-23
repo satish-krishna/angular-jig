@@ -10,26 +10,28 @@
           <ng-icon hlmIcon name="lucideCrosshair" />
           <span>Deploy</span>
         </button>
-        <hlm-dialog>
-          <button hlmDialogTrigger hlmBtn variant="destructive">
-            <ng-icon hlmIcon name="lucideTrash2" />
-            <span>Retire</span>
-          </button>
-          <hlm-dialog-content *hlmDialogPortal class="hero-detail__dialog">
-            <hlm-dialog-header>
-              <h2 hlmDialogTitle>Retire {{ hero.name }}?</h2>
-              <p hlmDialogDescription>
-                {{ hero.alias }} comes off the active roster. This cannot be undone.
-              </p>
-            </hlm-dialog-header>
-            <hlm-dialog-footer>
-              <button hlmBtn variant="outline" hlmDialogClose>Cancel</button>
-              <button hlmBtn variant="destructive" hlmDialogClose (click)="vm.retireHero()">
-                Retire hero
-              </button>
-            </hlm-dialog-footer>
-          </hlm-dialog-content>
-        </hlm-dialog>
+        @if (vm.canWrite()) {
+          <hlm-dialog>
+            <button hlmDialogTrigger hlmBtn variant="destructive">
+              <ng-icon hlmIcon name="lucideTrash2" />
+              <span>Retire</span>
+            </button>
+            <hlm-dialog-content *hlmDialogPortal class="hero-detail__dialog">
+              <hlm-dialog-header>
+                <h2 hlmDialogTitle>Retire {{ hero.name }}?</h2>
+                <p hlmDialogDescription>
+                  {{ hero.alias }} comes off the active roster. This cannot be undone.
+                </p>
+              </hlm-dialog-header>
+              <hlm-dialog-footer>
+                <button hlmBtn variant="outline" hlmDialogClose>Cancel</button>
+                <button hlmBtn variant="destructive" hlmDialogClose (click)="vm.retireHero()">
+                  Retire hero
+                </button>
+              </hlm-dialog-footer>
+            </hlm-dialog-content>
+          </hlm-dialog>
+        }
       </div>
     </div>
 
@@ -52,12 +54,18 @@
       </div>
     </hlm-card>
 
+    @if (vm.saveError(); as message) {
+      <hlm-field-error>{{ message }}</hlm-field-error>
+    }
+
     <hlm-tabs [tab]="vm.tab()" (tabActivated)="vm.tab.set($event)" class="hero-detail__tabs">
       <hlm-tabs-list class="hero-detail__tab-list" aria-label="Hero sections">
         <button hlmTabsTrigger="overview">Overview</button>
         <button hlmTabsTrigger="powers">Powers</button>
         <button hlmTabsTrigger="missions">Missions</button>
-        <button hlmTabsTrigger="edit">Edit</button>
+        @if (vm.canWrite()) {
+          <button hlmTabsTrigger="edit">Edit</button>
+        }
       </hlm-tabs-list>
 
       <div hlmTabsContent="overview">
@@ -120,10 +128,21 @@
         }
       </div>
 
-      <div hlmTabsContent="edit">
-        <app-hero-form [initialValue]="hero" (saveHero)="vm.saveHero($event)" (cancel)="vm.cancelEdit()" />
-      </div>
+      @if (vm.canWrite()) {
+        <div hlmTabsContent="edit">
+          <app-hero-form
+            [initialValue]="hero"
+            [saving]="vm.saving()"
+            (saveHero)="vm.saveHero($event)"
+            (cancel)="vm.cancelEdit()"
+          />
+        </div>
+      }
     </hlm-tabs>
+  } @else if (vm.loading()) {
+    <p hlmMuted class="hero-detail__empty">Loading hero...</p>
+  } @else if (vm.loadError(); as message) {
+    <p hlmMuted class="hero-detail__empty">{{ message }}</p>
   } @else {
     <p hlmMuted class="hero-detail__empty">Hero not found</p>
   }

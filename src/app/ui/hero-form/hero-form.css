@@ -1,1 +1,5 @@
 @reference "../../../styles.css";
+
+.hero-form {
+  @apply grid gap-6;
+}
