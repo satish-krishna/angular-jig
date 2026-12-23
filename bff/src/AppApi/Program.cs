@@ -1,3 +1,4 @@
+using AppApi.Contracts;
 using AppApi.Auth;
 using AppApi.Data;
 using AppApi.Endpoints;
@@ -60,7 +61,8 @@ builder.Services
 
 builder.Services.AddAuthorizationBuilder().AddAppPolicies();
 
-// Storage and entities. Program names no entity: EntityRegistry (generated) registers every IEntityModule.
+// Contracts (loaded and checked at startup), storage and entities. Program names no entity: EntityRegistry (generated) registers every IEntityModule.
+builder.Services.AddContractValidation();
 builder.Services.AddAppDatabase();
 EntityRegistry.AddEntities(builder.Services);
 

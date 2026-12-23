@@ -19,6 +19,7 @@ public class ValidateBodyTests : IAsyncLifetime
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        builder.Services.AddContractValidation(Path.Combine(AppContext.BaseDirectory, "Contracts"));
         _app = builder.Build();
         _app.MapPost("/widgets", (WidgetWrite body) => Results.Ok(new { body.Name })).ValidateBody("Widget");
         await _app.StartAsync();

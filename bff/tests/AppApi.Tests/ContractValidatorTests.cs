@@ -7,8 +7,10 @@ public class ContractValidatorTests
 {
     private const string Valid = """{"name":"w","kind":"gear","power":50,"active":true,"ownerId":null,"tags":["a"]}""";
 
+    private static readonly ContractValidator Validator = new(Path.Combine(AppContext.BaseDirectory, "Contracts"));
+
     private static IReadOnlyDictionary<string, string[]> Validate(string json, string entity = "Widget") =>
-        ContractValidator.Validate(entity, JsonDocument.Parse(json).RootElement);
+        Validator.Validate(entity, JsonDocument.Parse(json).RootElement);
 
     [Fact]
     public void Valid_body_has_no_errors() => Assert.Empty(Validate(Valid));

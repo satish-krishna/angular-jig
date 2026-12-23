@@ -1,7 +1,9 @@
 using System.Text.Json;
-using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace AppApi.Contracts;
+
+/// <summary>Endpoint metadata recording which contract a route validates against; the startup check reads it.</summary>
+public sealed record ValidatedBodyMetadata(string Entity);
 
 public static class ValidatedBody
 {
@@ -11,6 +13,7 @@ public static class ValidatedBody
     /// </summary>
     public static RouteHandlerBuilder ValidateBody(this RouteHandlerBuilder builder, string entity)
     {
+        builder.WithMetadata(new ValidatedBodyMetadata(entity));
         builder.Add(endpoint =>
         {
             var inner = endpoint.RequestDelegate ?? throw new InvalidOperationException("The endpoint has no request delegate to guard.");
@@ -21,7 +24,7 @@ public static class ValidatedBody
                 try
                 {
                     using var doc = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
-                    errors = ContractValidator.Validate(entity, doc.RootElement);
+                    errors = context.RequestServices.GetRequiredService<ContractValidator>().Validate(entity, doc.RootElement);
                 }
                 catch (JsonException)
                 {

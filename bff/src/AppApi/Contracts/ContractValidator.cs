@@ -6,12 +6,23 @@ namespace AppApi.Contracts;
 /// <summary>
 /// Validates request bodies against the <c>write</c> JSON Schema of each contract. The generated records give
 /// compile-time shape; this gives the rules (min, max, minLength, enum, required, no extra properties).
-/// Contracts are the <c>Contracts/*.schema.json</c> files copied next to the assembly, loaded once on first use.
+/// Contracts are the <c>Contracts/*.schema.json</c> files copied next to the assembly. Construction loads and parses every one,
+/// so a malformed file fails there (at host startup, see <see cref="ContractServiceCollectionExtensions.AddContractValidation"/>) and not on a request.
 /// </summary>
-public static class ContractValidator
+public sealed class ContractValidator
 {
-    private static readonly Lazy<IReadOnlyDictionary<string, Contract>> Contracts = new(
-        () => Load(Path.Combine(AppContext.BaseDirectory, "Contracts")));
+    private readonly IReadOnlyDictionary<string, Contract> _contracts;
+
+    /// <param name="directory">Where the <c>*.schema.json</c> files are. A missing directory means no contracts, which is legal.</param>
+    public ContractValidator(string directory)
+    {
+        Directory = directory;
+        _contracts = Load(directory);
+    }
+
+    public string Directory { get; }
+
+    public IReadOnlyCollection<string> Entities => _contracts.Keys.ToArray();
 
     private static readonly EvaluationOptions Options = new()
     {
@@ -20,11 +31,11 @@ public static class ContractValidator
     };
 
     /// <returns>Messages per JSON pointer into the body ("" is the body itself). Empty when the body is valid.</returns>
-    public static IReadOnlyDictionary<string, string[]> Validate(string entity, JsonElement body)
+    public IReadOnlyDictionary<string, string[]> Validate(string entity, JsonElement body)
     {
-        if (!Contracts.Value.TryGetValue(entity, out var contract))
+        if (!_contracts.TryGetValue(entity, out var contract))
         {
-            throw new InvalidOperationException($"No contract for entity '{entity}'. Known: {string.Join(", ", Contracts.Value.Keys)}.");
+            throw new InvalidOperationException($"No contract for entity '{entity}'. Known: {string.Join(", ", _contracts.Keys)}.");
         }
 
         var errors = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
@@ -71,26 +82,32 @@ public static class ContractValidator
         return errors.ToDictionary(e => e.Key, e => e.Value.ToArray());
     }
 
-    /// <summary>Loads every <c>*.schema.json</c> in the directory. Exposed so a host can point at another directory.</summary>
-    internal static IReadOnlyDictionary<string, Contract> Load(string directory)
+    private static Dictionary<string, Contract> Load(string directory)
     {
         var contracts = new Dictionary<string, Contract>(StringComparer.Ordinal);
-        if (!Directory.Exists(directory))
+        if (!System.IO.Directory.Exists(directory))
         {
             return contracts;
         }
 
-        foreach (var file in Directory.EnumerateFiles(directory, "*.schema.json"))
+        foreach (var file in System.IO.Directory.EnumerateFiles(directory, "*.schema.json"))
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(file));
-            var root = doc.RootElement;
-            var entity = root.GetProperty("entity").GetString()
-                ?? throw new InvalidOperationException($"{file}: 'entity' is not a string.");
-            var write = root.GetProperty("write");
-            var required = write.TryGetProperty("required", out var r)
-                ? r.EnumerateArray().Select(x => x.GetString()!).ToArray()
-                : [];
-            contracts[entity] = new Contract(JsonSchema.FromText(write.GetRawText()), required);
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(file));
+                var root = doc.RootElement;
+                var entity = root.GetProperty("entity").GetString()
+                    ?? throw new InvalidOperationException("'entity' is not a string.");
+                var write = root.GetProperty("write");
+                var required = write.TryGetProperty("required", out var r)
+                    ? r.EnumerateArray().Select(x => x.GetString()!).ToArray()
+                    : [];
+                contracts[entity] = new Contract(JsonSchema.FromText(write.GetRawText()), required);
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or IOException)
+            {
+                throw new InvalidOperationException($"Contract file '{file}' is not a valid contract: {e.Message}", e);
+            }
         }
 
         return contracts;
