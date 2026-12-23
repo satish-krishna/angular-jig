@@ -18,6 +18,12 @@ public static class BffApiPolicies
     public const string GuestAutoCreate = "GuestAutoCreate";
     public const string AuthenticatedOnly = "AuthenticatedOnly";
 
+    /// <summary>
+    /// Endpoint order of the /api refusal: after every listed API route (whatever its configured Order)
+    /// and before the SPA dev-server catch-all, which uses int.MaxValue.
+    /// </summary>
+    public const int RouteNotListedOrder = int.MaxValue - 1;
+
     internal const string UpstreamAccessTokenItemKey = "Bff.UpstreamAccessToken";
     internal const string UpstreamGuestSessionItemKey = "Bff.UpstreamGuestSession";
     internal const string BffEmittedSetCookiesItemKey = "Bff.EmittedSetCookies";
@@ -225,73 +231,23 @@ public static class BffYarpConfiguration
         public BffProxyConfigProvider(IOptions<BffOptions> options)
         {
             var bffOptions = options.Value;
-            List<RouteConfig> routes;
-            if (bffOptions.ApiRoutes.Count > 0)
+            BffApiRouteValidator.Validate(bffOptions.ApiRoutes);
+
+            var routes = new List<RouteConfig>();
+            foreach (var r in bffOptions.ApiRoutes)
             {
-                routes = [];
-                foreach (var r in bffOptions.ApiRoutes)
+                routes.Add(new RouteConfig
                 {
-                    if (string.IsNullOrWhiteSpace(r.RouteId) || string.IsNullOrWhiteSpace(r.Path))
+                    RouteId = r.RouteId,
+                    ClusterId = "downstream-api",
+                    Order = r.Order,
+                    Match = new RouteMatch
                     {
-                        throw new InvalidOperationException("Each Bff:ApiRoutes entry must specify a non-empty RouteId and Path.");
-                    }
-
-                    if (!Enum.IsDefined(r.Policy))
-                    {
-                        throw new InvalidOperationException($"Unsupported BffApiPolicy '{r.Policy}' on route '{r.RouteId}'.");
-                    }
-
-                    routes.Add(new RouteConfig
-                    {
-                        RouteId = r.RouteId,
-                        ClusterId = "downstream-api",
-                        Order = r.Order,
-                        Match = new RouteMatch { Path = r.Path },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = r.Policy.ToString() },
-                    });
-                }
-            }
-            else
-            {
-                routes =
-                [
-                    new()
-                    {
-                        RouteId = "api-public",
-                        ClusterId = "downstream-api",
-                        Match = new RouteMatch { Path = "/api/public/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.AllowAnonymous) },
+                        Path = r.Path,
+                        Methods = BffApiRouteValidator.NormalizeMethods(r.Methods),
                     },
-                    new()
-                    {
-                        RouteId = "api-guest",
-                        ClusterId = "downstream-api",
-                        Match = new RouteMatch { Path = "/api/guest/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.GuestAutoCreate) },
-                    },
-                    new()
-                    {
-                        RouteId = "api-ops",
-                        ClusterId = "downstream-api",
-                        Match = new RouteMatch { Path = "/api/ops/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.GuestOrAuthenticated) },
-                    },
-                    new()
-                    {
-                        RouteId = "api-admin",
-                        ClusterId = "downstream-api",
-                        Match = new RouteMatch { Path = "/api/admin/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.AuthenticatedOnly) },
-                    },
-                    new()
-                    {
-                        RouteId = "api-default",
-                        ClusterId = "downstream-api",
-                        Order = 100,
-                        Match = new RouteMatch { Path = "/api/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.AuthenticatedOnly) },
-                    },
-                ];
+                    Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = r.Policy.ToString() },
+                });
             }
 
             var clusters = new List<ClusterConfig>
@@ -312,7 +268,8 @@ public static class BffYarpConfiguration
                 {
                     RouteId = "spa-dev-proxy",
                     ClusterId = "spa-dev",
-                    Order = 1000,
+                    // Last of all: the unlisted-API refusal (BffApiPolicies.RouteNotListedOrder) must match /api first.
+                    Order = int.MaxValue,
                     Match = new RouteMatch { Path = "/{**catch-all}" },
                 });
 

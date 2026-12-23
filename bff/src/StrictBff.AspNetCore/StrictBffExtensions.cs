@@ -117,6 +117,7 @@ public static class StrictBffExtensions
         }
 
         ValidateClientAuthentication(options.Oidc, environment);
+        BffApiRouteValidator.Validate(options.ApiRoutes);
     }
 
     /// <summary>
@@ -158,6 +159,7 @@ public static class StrictBffExtensions
 
         app.MapBffEndpoints();
         app.MapBffReverseProxy();
+        app.MapRouteNotListed();
 
         if (string.IsNullOrWhiteSpace(runtimeOptions.SpaDevServerUrl))
         {

@@ -52,10 +52,16 @@ public sealed class BffOptions
     public BffRateLimitOptions RateLimits { get; set; } = new();
 }
 
+/// <summary>
+/// One explicitly listed downstream API endpoint (RFC 10017 section 6.1.3.6). The path may contain
+/// route parameters such as <c>{id}</c> but never a catch-all, and the allowed HTTP methods must be
+/// listed. Requests under <c>/api</c> that match no entry are refused with 404 <c>route_not_listed</c>.
+/// </summary>
 public sealed class BffApiRouteOptions
 {
     public string RouteId { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
+    public List<string> Methods { get; set; } = [];
     public BffApiPolicy Policy { get; set; } = BffApiPolicy.AuthenticatedOnly;
     public int? Order { get; set; }
 }

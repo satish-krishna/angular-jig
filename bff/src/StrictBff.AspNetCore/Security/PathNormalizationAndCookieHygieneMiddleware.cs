@@ -80,12 +80,14 @@ public sealed class PathNormalizationAndCookieHygieneMiddleware(
                 continue;
             }
 
-            var templateIdx = route.Path.IndexOf('{');
-            var staticPrefix = templateIdx >= 0 ? route.Path[..templateIdx] : route.Path;
-            staticPrefix = staticPrefix.TrimEnd('/');
-            if (staticPrefix.StartsWith('/') && staticPrefix.Length > 1)
+            // Protect the route's whole first segment (/graphql for /graphql/query), not just the listed
+            // path: an ambiguous encoding aimed at a sibling of a listed endpoint must be rejected too.
+            var trimmed = route.Path.TrimStart('/');
+            var segmentEnd = trimmed.IndexOfAny(['/', '{']);
+            var firstSegment = segmentEnd >= 0 ? trimmed[..segmentEnd] : trimmed;
+            if (firstSegment.Length > 0)
             {
-                prefixes.Add(staticPrefix);
+                prefixes.Add("/" + firstSegment);
             }
         }
 

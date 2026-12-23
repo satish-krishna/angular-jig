@@ -879,12 +879,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         // 1. Custom non-/api YARP route (/graphql) gets full CSRF + Fetch Metadata + path normalization + AuthenticatedOnly.
         using (var customRouteFactory = new BffTestAppFactory(
             _downstream.BaseUrl,
-            extraConfig: new Dictionary<string, string?>
-            {
-                ["Bff:ApiRoutes:0:RouteId"] = "graphql",
-                ["Bff:ApiRoutes:0:Path"] = "/graphql/{**catch-all}",
-                ["Bff:ApiRoutes:0:Policy"] = "AuthenticatedOnly",
-            }))
+            apiRoutes: [new TestApiRoute("graphql", "/graphql/query", ["POST"], "AuthenticatedOnly")]))
         {
             using var customClient = customRouteFactory.CreateHttpsClient();
 
