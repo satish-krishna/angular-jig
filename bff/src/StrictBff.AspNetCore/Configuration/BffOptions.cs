@@ -51,6 +51,11 @@ public sealed class BffOptions
     public int MaxDevProxyHtmlBytes { get; set; } = 2 * 1024 * 1024;
     public string DownstreamApiBaseUrl { get; set; } = "https://localhost:5002";
     public List<BffApiRouteOptions> ApiRoutes { get; set; } = [];
+    /// <summary>
+    /// Exact IP addresses of the reverse proxies whose X-Forwarded-For and X-Forwarded-Proto are
+    /// trusted. Empty (the default) means forwarded headers are ignored and the connection's own
+    /// address keys every per-client limit. Behind a TLS-terminating proxy, list it here.
+    /// </summary>
     public List<string> KnownProxies { get; set; } = [];
     public OidcOptions Oidc { get; set; } = new();
     public GuestSessionOptions Guest { get; set; } = new();

@@ -81,21 +81,25 @@ public static class StrictBffExtensions
         var runtimeOptions = app.Services.GetRequiredService<IOptions<BffOptions>>().Value;
         ValidateRuntimeOptions(runtimeOptions, app.Environment);
 
-        var forwardedHeadersOptions = new ForwardedHeadersOptions
+        // Forwarded headers rewrite Connection.RemoteIpAddress, which keys every per-client limit, so
+        // they are read only from a proxy the deployment names. ForwardedHeadersMiddleware trusts every
+        // sender when both of its lists are empty, so with no Bff:KnownProxies it is not added at all.
+        if (runtimeOptions.KnownProxies.Count > 0)
         {
-            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
-        };
-        forwardedHeadersOptions.KnownIPNetworks.Clear();
-        forwardedHeadersOptions.KnownProxies.Clear();
-        foreach (var proxyIp in runtimeOptions.KnownProxies)
-        {
-            if (IPAddress.TryParse(proxyIp, out var parsed))
+            var forwardedHeadersOptions = new ForwardedHeadersOptions
             {
-                forwardedHeadersOptions.KnownProxies.Add(parsed);
+                ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+            };
+            forwardedHeadersOptions.KnownIPNetworks.Clear();
+            forwardedHeadersOptions.KnownProxies.Clear();
+            foreach (var proxyIp in runtimeOptions.KnownProxies)
+            {
+                forwardedHeadersOptions.KnownProxies.Add(IPAddress.Parse(proxyIp));
             }
+
+            app.UseForwardedHeaders(forwardedHeadersOptions);
         }
 
-        app.UseForwardedHeaders(forwardedHeadersOptions);
         app.UseMiddleware<SecurityHeadersMiddleware>();
         app.UseMiddleware<PathNormalizationAndCookieHygieneMiddleware>();
         app.UseRouting();
@@ -126,6 +130,15 @@ public static class StrictBffExtensions
                 || !string.IsNullOrEmpty(originUri.PathAndQuery.TrimStart('/')))
             {
                 throw new InvalidOperationException("Bff:PublicOrigin must be a valid origin (scheme://host[:port]) without a path or query.");
+            }
+        }
+
+        foreach (var proxyIp in options.KnownProxies)
+        {
+            if (!IPAddress.TryParse(proxyIp, out _))
+            {
+                throw new InvalidOperationException(
+                    $"Bff:KnownProxies holds '{proxyIp}', which is not an IP address. Each entry must be the exact address of a trusted reverse proxy.");
             }
         }
 
