@@ -149,6 +149,31 @@ public sealed class DevIdpIntegrationTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Unauthorized, formRes.StatusCode);
     }
 
+    // A browser strips tab and newline characters from a URL before resolving it, so '/\t/evil.example'
+    // becomes the scheme-relative '//evil.example'. The sign-in form must only ever return to DevIdp.
+    [Theory]
+    [InlineData("/\t/evil.example")]
+    [InlineData("/\n/evil.example")]
+    [InlineData("//evil.example")]
+    [InlineData("/\\evil.example")]
+    [InlineData("https://evil.example/")]
+    public async Task SignInForm_ReturnsOnlyToDevIdp(string returnUrl)
+    {
+        using var browser = _idp.CreateBrowserClient();
+
+        using var formRes = await browser.PostAsync(
+            "account/login",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["username"] = "commander",
+                ["password"] = "dev-password",
+                ["returnUrl"] = returnUrl,
+            }));
+
+        Assert.Equal(HttpStatusCode.Redirect, formRes.StatusCode);
+        Assert.Equal("/", formRes.Headers.Location!.OriginalString);
+    }
+
     [Fact]
     public void DevIdp_RefusesToStartOutsideDevelopment()
     {

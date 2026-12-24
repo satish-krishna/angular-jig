@@ -241,8 +241,14 @@ internal static class Program
         _ => [Destinations.AccessToken],
     };
 
+    // Control characters are rejected too: a browser strips tab and newline from a URL before it
+    // resolves it, so '/\t/evil.example' would become the scheme-relative '//evil.example'.
     private static bool IsLocalUrl(string url) =>
-        !string.IsNullOrEmpty(url) && url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal) && !url.StartsWith("/\\", StringComparison.Ordinal);
+        !string.IsNullOrEmpty(url)
+        && url.StartsWith('/')
+        && !url.StartsWith("//", StringComparison.Ordinal)
+        && !url.StartsWith("/\\", StringComparison.Ordinal)
+        && !url.Any(char.IsControl);
 
     private static async Task RegisterClientsAsync(IServiceProvider services, DevIdpOptions options)
     {
