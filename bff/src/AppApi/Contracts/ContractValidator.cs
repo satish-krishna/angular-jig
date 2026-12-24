@@ -24,6 +24,17 @@ public sealed class ContractValidator
 
     public IReadOnlyCollection<string> Entities => _contracts.Keys.ToArray();
 
+    /// <summary>The most JSON pointers a validation problem reports, so a body built to fail everywhere gets a small answer.</summary>
+    public const int MaxErrors = 50;
+
+    // A valid body is decided by the cheap pass/fail evaluation. Only a failing one pays for the
+    // List evaluation, which keeps a result per subschema evaluated, to say where it failed.
+    private static readonly EvaluationOptions FlagOptions = new()
+    {
+        OutputFormat = OutputFormat.Flag,
+        RequireFormatValidation = true,
+    };
+
     private static readonly EvaluationOptions Options = new()
     {
         OutputFormat = OutputFormat.List,
@@ -43,6 +54,11 @@ public sealed class ContractValidator
         {
             if (!errors.TryGetValue(pointer, out var list))
             {
+                if (errors.Count >= MaxErrors)
+                {
+                    return;
+                }
+
                 errors[pointer] = list = [];
             }
 
@@ -59,6 +75,11 @@ public sealed class ContractValidator
             {
                 Add("/" + EscapePointer(name), "Required.");
             }
+        }
+
+        if (errors.Count == 0 && contract.Write.Evaluate(body, FlagOptions).IsValid)
+        {
+            return new Dictionary<string, string[]>();
         }
 
         var results = contract.Write.Evaluate(body, Options);

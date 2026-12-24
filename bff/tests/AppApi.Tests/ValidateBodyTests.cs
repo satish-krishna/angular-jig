@@ -65,10 +65,47 @@ public class ValidateBodyTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Body_over_the_size_limit_is_413_before_it_is_parsed()
+    {
+        var name = new string('x', ValidatedBody.MaxBodyBytes);
+        var response = await Post($$"""{"name":"{{name}}","kind":"gear","power":5,"active":true,"ownerId":null,"tags":[]}""");
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Body_over_the_size_limit_without_a_content_length_is_413()
+    {
+        var name = new string('x', ValidatedBody.MaxBodyBytes);
+        var json = $$"""{"name":"{{name}}","kind":"gear","power":5,"active":true,"ownerId":null,"tags":[]}""";
+        using var content = new StreamContent(new UnknownLengthStream(Encoding.UTF8.GetBytes(json)));
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+
+        var response = await _client.PostAsync("/widgets", content);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Many_unknown_members_yield_a_bounded_error_list()
+    {
+        var extras = string.Concat(Enumerable.Range(0, 2000).Select(i => $",\"x{i}\":0"));
+        var errors = await Errors(await Post($$"""{"name":"w","kind":"gear","power":5,"active":true,"ownerId":null,"tags":[]{{extras}}}"""));
+
+        Assert.True(errors.EnumerateObject().Count() <= ContractValidator.MaxErrors);
+    }
+
+    [Fact]
     public async Task Malformed_json_is_a_validation_problem()
     {
         var errors = await Errors(await Post("{not json"));
 
         Assert.True(errors.TryGetProperty("", out _));
+    }
+
+    /// <summary>A body stream that reports no length, so the client sends it chunked, with no Content-Length.</summary>
+    private sealed class UnknownLengthStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
     }
 }
