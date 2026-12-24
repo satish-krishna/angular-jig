@@ -7,17 +7,17 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BffHost.Tests.TestInfrastructure;
 
-public sealed class Gadget
+public sealed class Gizmo
 {
     public string Id { get; set; } = "";
 }
 
 /// <summary>A second table, for the entity that is added to a database that already exists.</summary>
-public sealed class FakeGadgetModule : IEntityModule
+public sealed class FakeGizmoModule : IEntityModule
 {
-    public void ConfigureModel(ModelBuilder modelBuilder) => modelBuilder.Entity<Gadget>(e =>
+    public void ConfigureModel(ModelBuilder modelBuilder) => modelBuilder.Entity<Gizmo>(e =>
         {
-            e.ToTable("Gadgets");
+            e.ToTable("Gizmos");
             e.HasKey(g => g.Id);
         });
 

@@ -69,7 +69,7 @@ public sealed class AppApiStorageTests : IAsyncLifetime
     [InlineData("Production")]
     public void Startup_FailsNamingTheFileAndTheTables_WhenAnEntityWasAddedToAnExistingDatabase(string environment)
     {
-        // A database from before the Gadget entity existed: it has tables, so EnsureCreated leaves it alone.
+        // A database from before the Gizmo entity existed: it has tables, so EnsureCreated leaves it alone.
         using (var conn = new SqliteConnection($"Data Source={DbPath};Pooling=False"))
         {
             conn.Open();
@@ -81,13 +81,13 @@ public sealed class AppApiStorageTests : IAsyncLifetime
         using var grown = new AppApiTestFactory(
             _idp,
             new Dictionary<string, string?> { ["ConnectionStrings:App"] = $"Data Source={DbPath}" },
-            [new FakeWidgetModule(), new FakeGadgetModule()],
+            [new FakeWidgetModule(), new FakeGizmoModule()],
             environment);
 
         var error = Assert.ThrowsAny<Exception>(() => grown.CreateClient());
 
         var text = error.ToString();
-        Assert.Contains("Gadgets", text);
+        Assert.Contains("Gizmos", text);
         Assert.DoesNotContain("\"Widgets\"", text);
         Assert.Contains(DbPath, text);
         Assert.Contains("delete", text, StringComparison.OrdinalIgnoreCase);
@@ -175,7 +175,7 @@ public sealed class AppApiStorageTests : IAsyncLifetime
         });
 
         await registry.RunAsync(null!, "widget", "w1", CancellationToken.None);
-        await registry.RunAsync(null!, "gadget", "g1", CancellationToken.None);
+        await registry.RunAsync(null!, "gizmo", "g1", CancellationToken.None);
 
         Assert.Equal(["w1"], ran);
     }
