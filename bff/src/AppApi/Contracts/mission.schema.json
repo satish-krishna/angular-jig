@@ -11,6 +11,7 @@
       "codename": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Codename",
         "control": "text",
         "placeholder": "Mission codename"
@@ -18,6 +19,7 @@
       "objective": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Objective",
         "control": "text",
         "placeholder": "What this mission achieves"
@@ -78,6 +80,7 @@
       },
       "debrief": {
         "type": "string",
+        "maxLength": 2000,
         "label": "Debrief",
         "control": "textarea",
         "placeholder": "After-action notes"
@@ -103,6 +106,7 @@
       "codename": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Codename",
         "control": "text",
         "placeholder": "Mission codename"
@@ -110,6 +114,7 @@
       "objective": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Objective",
         "control": "text",
         "placeholder": "What this mission achieves"
@@ -163,6 +168,7 @@
       },
       "debrief": {
         "type": "string",
+        "maxLength": 2000,
         "label": "Debrief",
         "control": "textarea",
         "placeholder": "After-action notes"

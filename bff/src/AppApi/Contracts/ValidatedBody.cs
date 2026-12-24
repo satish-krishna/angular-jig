@@ -8,8 +8,12 @@ public sealed record ValidatedBodyMetadata(string Entity);
 
 public static class ValidatedBody
 {
-    /// <summary>The largest request body a validated write accepts (64 KiB). A larger one is answered 413 before it is parsed.</summary>
-    public const int MaxBodyBytes = 64 * 1024;
+    /// <summary>
+    /// The largest request body a validated write accepts (256 KiB). A larger one is answered 413 before it is parsed.
+    /// It holds a full record of the largest spec the generator takes: 24 text fields at their 2,000-character limit,
+    /// at up to 3 bytes of UTF-8 per UTF-16 unit, is 144 KB, which leaves room for JSON escaping.
+    /// </summary>
+    public const int MaxBodyBytes = 256 * 1024;
 
     /// <summary>
     /// Validates the JSON request body against the entity's <c>write</c> contract before the handler's parameters are bound,

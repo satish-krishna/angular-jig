@@ -11,6 +11,7 @@
       "designation": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Designation",
         "control": "text",
         "placeholder": "Threat designation"
@@ -93,6 +94,7 @@
       "location": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Location",
         "control": "text",
         "placeholder": "Last known location"
@@ -106,6 +108,7 @@
       },
       "notes": {
         "type": "string",
+        "maxLength": 2000,
         "label": "Notes",
         "control": "textarea",
         "placeholder": "Assessment notes"
@@ -130,6 +133,7 @@
       "designation": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Designation",
         "control": "text",
         "placeholder": "Threat designation"
@@ -212,6 +216,7 @@
       "location": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Location",
         "control": "text",
         "placeholder": "Last known location"
@@ -225,6 +230,7 @@
       },
       "notes": {
         "type": "string",
+        "maxLength": 2000,
         "label": "Notes",
         "control": "textarea",
         "placeholder": "Assessment notes"

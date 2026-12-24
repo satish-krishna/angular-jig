@@ -11,6 +11,7 @@
       "name": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Name",
         "control": "text",
         "placeholder": "Hero name"
@@ -18,6 +19,7 @@
       "alias": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Alias",
         "control": "text",
         "placeholder": "Hero alias"
@@ -94,6 +96,7 @@
       },
       "bio": {
         "type": "string",
+        "maxLength": 2000,
         "label": "Bio",
         "control": "textarea",
         "placeholder": "Origin story"
@@ -121,6 +124,7 @@
       "name": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Name",
         "control": "text",
         "placeholder": "Hero name"
@@ -128,6 +132,7 @@
       "alias": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Alias",
         "control": "text",
         "placeholder": "Hero alias"
@@ -178,6 +183,7 @@
       },
       "bio": {
         "type": "string",
+        "maxLength": 2000,
         "label": "Bio",
         "control": "textarea",
         "placeholder": "Origin story"

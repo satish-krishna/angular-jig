@@ -7,10 +7,12 @@ export const heroSchema = z.object({
   name: z
     .string()
     .min(1, 'Name is required')
+    .max(200, 'Name must be at most 200 characters')
     .meta({ label: 'Name', control: 'text', placeholder: 'Hero name' } satisfies FormFieldMeta),
   alias: z
     .string()
     .min(1, 'Alias is required')
+    .max(200, 'Alias must be at most 200 characters')
     .meta({ label: 'Alias', control: 'text', placeholder: 'Hero alias' } satisfies FormFieldMeta),
   powerClass: z.enum(['Aerial', 'Energy', 'Psionic', 'Tech', 'Mutant', 'Cosmic', 'Enhanced']).meta({
     label: 'Power Class',
@@ -40,11 +42,14 @@ export const heroSchema = z.object({
     .max(1, 'Success Rate must not exceed 1')
     .default(0),
   threatsFaced: z.number().min(0, 'Threats Faced must be at least 0').default(0),
-  bio: z.string().meta({
-    label: 'Bio',
-    control: 'textarea',
-    placeholder: 'Origin story',
-  } satisfies FormFieldMeta),
+  bio: z
+    .string()
+    .max(2000, 'Bio must be at most 2000 characters')
+    .meta({
+      label: 'Bio',
+      control: 'textarea',
+      placeholder: 'Origin story',
+    } satisfies FormFieldMeta),
 });
 
 export const heroWriteSchema = heroSchema.pick({

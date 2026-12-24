@@ -7,6 +7,7 @@ export const missionSchema = z.object({
   codename: z
     .string()
     .min(1, 'Codename is required')
+    .max(200, 'Codename must be at most 200 characters')
     .meta({
       label: 'Codename',
       control: 'text',
@@ -15,6 +16,7 @@ export const missionSchema = z.object({
   objective: z
     .string()
     .min(1, 'Objective is required')
+    .max(200, 'Objective must be at most 200 characters')
     .meta({
       label: 'Objective',
       control: 'text',
@@ -52,11 +54,14 @@ export const missionSchema = z.object({
       control: 'text',
       placeholder: 'YYYY-MM-DD',
     } satisfies FormFieldMeta),
-  debrief: z.string().meta({
-    label: 'Debrief',
-    control: 'textarea',
-    placeholder: 'After-action notes',
-  } satisfies FormFieldMeta),
+  debrief: z
+    .string()
+    .max(2000, 'Debrief must be at most 2000 characters')
+    .meta({
+      label: 'Debrief',
+      control: 'textarea',
+      placeholder: 'After-action notes',
+    } satisfies FormFieldMeta),
 });
 
 export const missionWriteSchema = missionSchema.pick({

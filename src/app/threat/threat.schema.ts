@@ -7,6 +7,7 @@ export const threatSchema = z.object({
   designation: z
     .string()
     .min(1, 'Designation is required')
+    .max(200, 'Designation must be at most 200 characters')
     .meta({
       label: 'Designation',
       control: 'text',
@@ -48,6 +49,7 @@ export const threatSchema = z.object({
   location: z
     .string()
     .min(1, 'Location is required')
+    .max(200, 'Location must be at most 200 characters')
     .meta({
       label: 'Location',
       control: 'text',
@@ -61,11 +63,14 @@ export const threatSchema = z.object({
       control: 'text',
       placeholder: 'YYYY-MM-DD',
     } satisfies FormFieldMeta),
-  notes: z.string().meta({
-    label: 'Notes',
-    control: 'textarea',
-    placeholder: 'Assessment notes',
-  } satisfies FormFieldMeta),
+  notes: z
+    .string()
+    .max(2000, 'Notes must be at most 2000 characters')
+    .meta({
+      label: 'Notes',
+      control: 'textarea',
+      placeholder: 'Assessment notes',
+    } satisfies FormFieldMeta),
 });
 
 export const threatWriteSchema = threatSchema.pick({
