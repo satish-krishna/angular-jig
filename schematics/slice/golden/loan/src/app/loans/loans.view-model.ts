@@ -33,6 +33,7 @@ const LOANS_TEXT = {
   edit: 'Edit',
   delete: 'Delete',
   actions: 'Actions',
+  optionsFailed: 'Could not load every list to choose from. Try again later.',
   filters: {
     extended: 'Extended only',
   },
@@ -102,6 +103,11 @@ export class LoansViewModel {
 
   readonly bookIdOptions = computed(() =>
     this.bookService.books().map((item) => ({ value: item.id, label: item.title })),
+  );
+
+  /** Why a picker has no choices, or null: a list that failed to load is not an empty list. */
+  readonly optionsError = computed(() =>
+    this.bookService.error() ? LOANS_TEXT.optionsFailed : null,
   );
 
   readonly editingLoan = computed(() => {

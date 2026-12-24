@@ -26,6 +26,7 @@
     "check:interaction": "node harness/gate/check-interaction.mjs",
     "check:contrast": "node harness/gate/check-contrast.mjs",
     "check:removable": "node scripts/check-removable.mjs",
+    "remove-samples": "node scripts/remove-samples.mjs",
     "build:digest": "node harness/driver/build-house-digest.mjs"
   },
   "private": true,

@@ -368,4 +368,23 @@ public sealed class MissionsTests : IAsyncLifetime
         var after = (await read.Content.ReadFromJsonAsync<JsonNode>())!;
         Assert.DoesNotContain(targetId, after["heroIds"]!.AsArray().Select(n => n!.GetValue<string>()));
     }
+
+    [Fact]
+    public async Task Write_StoresThreatIdInItsCanonicalForm_SoDeletingTheTargetPrunesIt()
+    {
+        var user = await _tokens.UserTokenAsync("commander");
+        using var api = Api();
+        using var client = api.CreateClient();
+        if (await ValidBodyAsync(client, user) is not { } body
+            || body["threatId"]?.GetValue<string>() is not { Length: > 0 } targetId)
+        {
+            return; // no Threat to point at in this build
+        }
+
+        // "007" names record 7; it must be stored as "7", the form a delete of record 7 prunes by.
+        body["threatId"] = "00" + targetId;
+        var created = await CreateAsync(client, user, body);
+
+        Assert.Equal(targetId, created["threatId"]!.GetValue<string>());
+    }
 }

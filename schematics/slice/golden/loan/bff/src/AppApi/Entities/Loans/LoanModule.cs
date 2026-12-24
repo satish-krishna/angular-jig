@@ -184,6 +184,9 @@ public sealed class LoanModule : IEntityModule
 
     private static string KeyText(long key) => key.ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>The stored form of a reference id: "007" names record 7 and is stored as "7", the form a delete prunes by.</summary>
+    private static string CanonicalId(string id) => TryKey(id, out var key) ? KeyText(key) : id;
+
     private static Loan ToRecord(LoanRow r) => new(
         Id: KeyText(r.Key),
         Reference: r.Reference,
@@ -201,7 +204,7 @@ public sealed class LoanModule : IEntityModule
         row.Branch = w.Branch;
         row.Status = w.Status;
         row.Extended = w.Extended;
-        row.BookId = string.IsNullOrEmpty(w.BookId) ? null : w.BookId;
+        row.BookId = string.IsNullOrEmpty(w.BookId) ? null : CanonicalId(w.BookId);
         row.BorrowedOn = w.BorrowedOn;
         row.Remarks = w.Remarks;
     }

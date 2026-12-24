@@ -107,6 +107,21 @@ describe('LoansViewModel', () => {
     expect(vm.filtered()).toEqual([]);
   });
 
+  it('shows no missing-choices message when every list it offers loads', async () => {
+    await seed([]);
+    expect(vm.optionsError()).toBeNull();
+  });
+
+  it('says the choices are missing when a list a picker reads fails to load', async () => {
+    TestBed.tick();
+    http.expectOne({ method: 'GET', url: URL }).flush([]);
+    http
+      .expectOne({ method: 'GET', url: '/api/books' })
+      .flush('down', { status: 503, statusText: 'Service Unavailable' });
+    await settle();
+    expect(vm.optionsError()).not.toBeNull();
+  });
+
   it('narrows the list when the extended filter is on', async () => {
     await seed([record('1', { extended: true }), record('2', { extended: false })]);
     vm.toggleExtendedFilter();

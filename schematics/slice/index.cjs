@@ -267,16 +267,23 @@ function slice(options) {
     for (const [path, content] of files) formatted.set(path, await formatSource(path, content));
     if (routed && routed.added) routesSource = await formatSource(ROUTES_FILE, routesSource);
 
+    let newModule = false;
     for (const [path, content] of formatted) {
       const existing = tree.read(path);
       if (!existing) {
         tree.create(path, content);
+        if (path.endsWith('Module.cs')) newModule = true;
         continue;
       }
       const text = existing.toString('utf8');
       if (text.replace(/\r\n/g, '\n') === content) context.logger.info(`Unchanged: ${path}`);
       else if (text.includes(PLACEHOLDER_MARKER)) tree.overwrite(path, content);
       else tree.create(path, content); // refused by the CLI unless --force, which overwrites
+    }
+    if (newModule) {
+      context.logger.info(
+        `${ctx.Entity} is a new table: if bff/src/AppApi/App_Data/app.db exists, delete it before AppApi next starts. EnsureCreated never adds a table to a database that already has tables, so AppApi refuses to start until you do; Development reseeds the new file.`,
+      );
     }
     if (settingsSource !== null) tree.overwrite(APP_SETTINGS_FILE, settingsSource);
     if (registrySource !== null) {

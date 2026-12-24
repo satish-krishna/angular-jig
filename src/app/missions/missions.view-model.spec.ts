@@ -1,9 +1,11 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { ApplicationRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { AuthSessionService } from '@angular-jig/bff-auth';
 import { vi } from 'vitest';
 import type { Mission, MissionFormModel } from '../mission/mission.schema';
+import { ThreatService } from '../threat/threat.service';
 import type { Threat } from '../threat/threat.schema';
 import { MissionsViewModel } from './missions.view-model';
 
@@ -68,6 +70,17 @@ describe('MissionsViewModel', () => {
 
   it('offers the threats as options for the linked threat', () => {
     expect(vm.threatIdOptions()).toEqual([{ value: '1', label: 'Leviathan Bloom' }]);
+    expect(vm.optionsError()).toBeNull();
+  });
+
+  it('says the threat choices are missing, rather than offering none, when the threat list fails to load', async () => {
+    TestBed.inject(ThreatService).reload();
+    TestBed.tick();
+    http.expectOne('/api/threats').flush('down', { status: 503, statusText: 'Service Unavailable' });
+    TestBed.tick();
+    await TestBed.inject(ApplicationRef).whenStable();
+    expect(vm.optionsError()).toBe('Could not load the threats to choose from. Try again later.');
+    expect(vm.threatIdOptions()).toEqual([]);
   });
 
   it('shows write controls only to a signed-in user', () => {

@@ -48,6 +48,11 @@ export class MissionsViewModel {
     this.threatService.threats().map((t) => ({ value: t.id, label: t.designation })),
   );
 
+  /** Why the threat picker has no choices, or null: a threat list that failed to load is not an empty list. */
+  readonly optionsError = computed(() =>
+    this.threatService.error() ? 'Could not load the threats to choose from. Try again later.' : null,
+  );
+
   readonly editingMission = computed(() => {
     const id = this.editing();
     return id ? this.missionService.byId(id) : undefined;

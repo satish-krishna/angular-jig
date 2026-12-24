@@ -428,6 +428,7 @@ describe('the schematic through the devkit runner', () => {
       const dir = setup();
       const result = await cliRun(dir, 'specs/book.json');
       expect(result.ok, result.message).toBe(true);
+      expect(result.message).toContain('Book is a new table: if bff/src/AppApi/App_Data/app.db exists, delete it');
       expect(existsSync(join(dir, 'src/app/book/book.service.ts'))).toBe(true);
       expect(read(dir, 'src/app/ui/book-form/book-form.ts')).toBe(readFileSync(join(SLICE_DIR, 'golden/book/src/app/ui/book-form/book-form.ts'), 'utf8'));
     });
@@ -453,6 +454,7 @@ describe('the schematic through the devkit runner', () => {
       expect(again.ok, again.message).toBe(true);
       expect(again.conflicts).toEqual([]);
       expect(again.message).toContain('Unchanged: src/app/book/book.schema.ts');
+      expect(again.message).not.toContain('App_Data/app.db');
       expect(walk(dir).map((p) => [p, read(dir, p)])).toEqual(before);
     });
 

@@ -25,6 +25,9 @@
           @if (vm.saveError(); as message) {
             <hlm-field-error>{{ message }}</hlm-field-error>
           }
+          @if (vm.optionsError(); as message) {
+            <hlm-field-error>{{ message }}</hlm-field-error>
+          }
         </hlm-dialog-content>
       </hlm-dialog>
     }
@@ -117,6 +120,9 @@
                         />
                       }
                       @if (vm.saveError(); as message) {
+                        <hlm-field-error>{{ message }}</hlm-field-error>
+                      }
+                      @if (vm.optionsError(); as message) {
                         <hlm-field-error>{{ message }}</hlm-field-error>
                       }
                     </hlm-dialog-content>

@@ -74,6 +74,12 @@ describe('upsertApiRoutes', () => {
     expect(() => upsertApiRoutes('not json', 'books')).toThrow();
   });
 
+  it('refuses a commented file with a message saying comments are not supported, not a bare parse error', () => {
+    const commented = REAL.replace('{', '{\n  // a developer note\n');
+    expect(() => upsertApiRoutes(commented, 'books')).toThrow(/not strict JSON.*comments and trailing commas are not supported/s);
+    expect(() => upsertApiRoutes('{ "Bff": { "ApiRoutes": [], } }', 'books')).toThrow(/not strict JSON/);
+  });
+
   it('is not fooled by a string that looks like the key elsewhere', () => {
     const tricky = '{\n  "Other": { "ApiRoutes": ["x"] },\n  "Bff": {\n    "ApiRoutes": []\n  }\n}\n';
     const out = upsertApiRoutes(tricky, 'books').text;

@@ -92,8 +92,12 @@ function csValue(ctx, f, v) {
 /** How a row property leaves the API in the full record: a required single reference that was pruned reads as empty. */
 const toRecordValue = (f) => (isSingleRef(f) && f.required ? `r.${pascal(f.name)} ?? ""` : `r.${pascal(f.name)}`);
 
-/** How a write model's value is stored: an optional single reference that is empty is stored as no reference. */
-const fromWriteValue = (f) => (isSingleRef(f) ? `string.IsNullOrEmpty(w.${pascal(f.name)}) ? null : w.${pascal(f.name)}` : `w.${pascal(f.name)}`);
+/**
+ * How a write model's value is stored: an optional single reference that is empty is stored as no reference, and
+ * any other id in its canonical form ("007" names record 7 and is stored as "7", the form a delete prunes by).
+ */
+const fromWriteValue = (f) =>
+  isSingleRef(f) ? `string.IsNullOrEmpty(w.${pascal(f.name)}) ? null : CanonicalId(w.${pascal(f.name)})` : `w.${pascal(f.name)}`;
 
 /** @param {ReturnType<import('./naming.cjs').buildContext>} ctx */
 function dotnetModule(ctx) {
@@ -309,6 +313,13 @@ function dotnetModule(ctx) {
     '',
     '    private static string KeyText(long key) => key.ToString(CultureInfo.InvariantCulture);',
     '',
+    ...(ctx.formFields.some(isSingleRef)
+      ? [
+          '    /// <summary>The stored form of a reference id: "007" names record 7 and is stored as "7", the form a delete prunes by.</summary>',
+          '    private static string CanonicalId(string id) => TryKey(id, out var key) ? KeyText(key) : id;',
+          '',
+        ]
+      : []),
     `    private static ${Entity} ToRecord(${Row} r) => new(`,
     '        Id: KeyText(r.Key),',
     ...ctx.fields.map((f, i) => `        ${pascal(f.name)}: ${toRecordValue(f)}${i === ctx.fields.length - 1 ? ');' : ','}`),
@@ -759,6 +770,31 @@ function dotnetTests(ctx) {
       many
         ? `        Assert.DoesNotContain(targetId, after[${lit(f.name)}]!.AsArray().Select(n => n!.GetValue<string>()));`
         : `        Assert.True(string.IsNullOrEmpty(after[${lit(f.name)}]?.GetValue<string>()));`,
+      '    }',
+    );
+  }
+
+  // A reference id that parses but is not canonical ("007") must be stored canonically, or deleting record 7 misses it.
+  for (const f of refs.filter(isSingleRef)) {
+    out.push(
+      '',
+      '    [Fact]',
+      `    public async Task Write_Stores${pascal(f.name)}InItsCanonicalForm_SoDeletingTheTargetPrunesIt()`,
+      '    {',
+      '        var user = await _tokens.UserTokenAsync("commander");',
+      '        using var api = Api();',
+      '        using var client = api.CreateClient();',
+      '        if (await ValidBodyAsync(client, user) is not { } body',
+      `            || body[${lit(f.name)}]?.GetValue<string>() is not { Length: > 0 } targetId)`,
+      '        {',
+      `            return; // no ${f.ref.entity} to point at in this build`,
+      '        }',
+      '',
+      '        // "007" names record 7; it must be stored as "7", the form a delete of record 7 prunes by.',
+      `        body[${lit(f.name)}] = "00" + targetId;`,
+      '        var created = await CreateAsync(client, user, body);',
+      '',
+      `        Assert.Equal(targetId, created[${lit(f.name)}]!.GetValue<string>());`,
       '    }',
     );
   }

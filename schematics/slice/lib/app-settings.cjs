@@ -2,8 +2,9 @@
 
 /**
  * Adds an entity's five BFF routes to `Bff:ApiRoutes` in bff/src/BffHost/appsettings.json, by RouteId.
- * The file is edited as text, not re-serialized: only the array's own elements change, so every other key,
- * comment and line ending in the file stays exactly as the developer left it. Pure string in, string out.
+ * The file is edited as text, not re-serialized: only the array's own elements change, so every other key
+ * and line ending in the file stays exactly as the developer left it. Pure string in, string out.
+ * The file must be strict JSON: a comment or a trailing comma is refused with a message, never guessed past.
  */
 
 const POLICY = { read: 'GuestOrAuthenticated', write: 'AuthenticatedOnly' };
@@ -114,7 +115,14 @@ const sameRoute = (a, b) =>
  * @returns {{ text: string, changed: boolean }}
  */
 function upsertApiRoutes(text, plural) {
-  const parsed = JSON.parse(text);
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    throw new Error(
+      `appsettings.json is not strict JSON (${e.message}). The generator edits it as JSON, so comments and trailing commas are not supported: remove them and run again.`,
+    );
+  }
   if (!Array.isArray(parsed?.Bff?.ApiRoutes)) {
     throw new Error('appsettings.json has no Bff:ApiRoutes array; add the routes by hand or restore the array.');
   }

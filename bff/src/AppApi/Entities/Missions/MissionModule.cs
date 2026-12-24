@@ -184,6 +184,9 @@ public sealed class MissionModule : IEntityModule
 
     private static string KeyText(long key) => key.ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>The stored form of a reference id: "007" names record 7 and is stored as "7", the form a delete prunes by.</summary>
+    private static string CanonicalId(string id) => TryKey(id, out var key) ? KeyText(key) : id;
+
     private static Mission ToRecord(MissionRow r) => new(
         Id: KeyText(r.Key),
         Codename: r.Codename,
@@ -201,7 +204,7 @@ public sealed class MissionModule : IEntityModule
         row.Objective = w.Objective;
         row.Status = w.Status;
         row.Priority = w.Priority;
-        row.ThreatId = string.IsNullOrEmpty(w.ThreatId) ? null : w.ThreatId;
+        row.ThreatId = string.IsNullOrEmpty(w.ThreatId) ? null : CanonicalId(w.ThreatId);
         row.StartedOn = w.StartedOn;
         row.Debrief = w.Debrief;
     }

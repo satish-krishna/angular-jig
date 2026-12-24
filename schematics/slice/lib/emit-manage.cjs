@@ -122,6 +122,7 @@ function viewModel(ctx) {
   ];
   if (p.selects.length) t.push(['all', 'All']);
   if (p.sort) t.push(['sortedBy', `sorted by ${p.sort.f.label.toLowerCase()}`]);
+  if (p.refForms.length) t.push(['optionsFailed', 'Could not load every list to choose from. Try again later.']);
   for (const [k, v] of t) out.push(`  ${k}: ${lit(v)},`);
   if (p.filters.length) {
     out.push('  filters: {');
@@ -217,6 +218,15 @@ function viewModel(ctx) {
     out.push(
       `  readonly ${f.name}Options = computed(() =>`,
       `    this.${camel(f.ref.entity)}Service.${camelFromKebab(f.ref.plural)}().map((item) => ({ value: item.id, label: item.${f.ref.label} })),`,
+      '  );',
+      '',
+    );
+  }
+  if (targets.length) {
+    out.push(
+      '  /** Why a picker has no choices, or null: a list that failed to load is not an empty list. */',
+      '  readonly optionsError = computed(() =>',
+      `    ${targets.map((tg) => `this.${camel(tg.entity)}Service.error()`).join(' || ')} ? ${TEXT}.optionsFailed : null,`,
       '  );',
       '',
     );
@@ -385,6 +395,12 @@ function saveErrorLines(indent) {
   return [`${indent}@if (vm.saveError(); as message) {`, `${indent}  <hlm-field-error>{{ message }}</hlm-field-error>`, `${indent}}`];
 }
 
+/** The missing-choices message, shown beside the form when a list one of its pickers reads failed to load. */
+function optionsErrorLines(p, indent) {
+  if (!p.refForms.length) return [];
+  return [`${indent}@if (vm.optionsError(); as message) {`, `${indent}  <hlm-field-error>{{ message }}</hlm-field-error>`, `${indent}}`];
+}
+
 function editDialog(ctx, p, item) {
   const { entityKebab, Entity, plural } = ctx;
   return [
@@ -401,6 +417,7 @@ function editDialog(ctx, p, item) {
     ...formElement(ctx, p, '      ', 'edit', 'editDialog', item),
     '    }',
     ...saveErrorLines('    '),
+    ...optionsErrorLines(p, '    '),
     '  </hlm-dialog-content>',
     '</hlm-dialog>',
   ];
@@ -462,6 +479,7 @@ function template(ctx) {
           '    </hlm-dialog-header>',
           ...formElement(ctx, p, '    ', 'create', 'createDialog', item),
           ...saveErrorLines('    '),
+          ...optionsErrorLines(p, '    '),
           '  </hlm-dialog-content>',
           '</hlm-dialog>',
         ].map((l) => (l === '' ? l : '  ' + l))),
@@ -692,6 +710,28 @@ function viewModelSpec(ctx) {
     '    expect(vm.filtered()).toEqual([]);',
     '  });',
   ];
+  const pickerTargets = refTargets({ ...ctx, refs: p.refForms });
+  if (pickerTargets.length) {
+    out.push(
+      '',
+      "  it('shows no missing-choices message when every list it offers loads', async () => {",
+      '    await seed([]);',
+      '    expect(vm.optionsError()).toBeNull();',
+      '  });',
+      '',
+      "  it('says the choices are missing when a list a picker reads fails to load', async () => {",
+      '    TestBed.tick();',
+      "    http.expectOne({ method: 'GET', url: URL }).flush([]);",
+      ...pickerTargets.map((t, i) =>
+        i === 0
+          ? `    http.expectOne({ method: 'GET', url: ${lit(`/api/${t.plural}`)} }).flush('down', { status: 503, statusText: 'Service Unavailable' });`
+          : `    http.expectOne({ method: 'GET', url: ${lit(`/api/${t.plural}`)} }).flush([]);`,
+      ),
+      '    await settle();',
+      '    expect(vm.optionsError()).not.toBeNull();',
+      '  });',
+    );
+  }
   for (const flt of p.selects) {
     const first = value(flt.f.options[0]);
     const second = value(flt.f.options[1] ?? flt.f.options[0]);
