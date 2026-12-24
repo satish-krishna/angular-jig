@@ -20,7 +20,8 @@ var builder = WebApplication.CreateBuilder(args);
 var idpAuthority = builder.Configuration["Auth:IdpAuthority"] ?? "http://localhost:5100";
 var idpAudience = builder.Configuration["Auth:IdpAudience"] ?? "angular-jig-downstream-api";
 var allowedAzp = builder.Configuration["Auth:AllowedAzp"] ?? "angular-jig-bff";
-var requireHttps = builder.Configuration.GetValue("Auth:RequireHttpsMetadata", false);
+// HTTPS metadata outside Development unless configuration says otherwise; the dev stack and e2e state false explicitly (DevIdp is plain HTTP).
+var requireHttps = builder.Configuration.GetValue("Auth:RequireHttpsMetadata", !builder.Environment.IsDevelopment());
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
