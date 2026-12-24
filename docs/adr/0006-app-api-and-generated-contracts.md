@@ -15,7 +15,7 @@ The owner's backend is .NET. Two goals follow. A new entity, described once, mus
 
 `bff/src/SampleDownstreamApi` becomes `bff/src/AppApi`. It validates the BFF's tokens with one JwtBearer scheme, requires `azp` to be the BFF client, and recognizes the guest app token by `sub == azp` (ADR-0004). Two policies carry every endpoint: `ReadData` (a user token or the app token) and `WriteData` (a user token only; the app token is refused even if the identity provider gave it roles). Its permanent endpoints are `GET /api/public/ping` (anonymous) and `GET /api/me` (`ReadData`), which return nothing about a sample and are what the end-to-end test and the tooling use.
 
-Storage is EF Core with SQLite, one `AppDbContext`. The file defaults to `bff/src/AppApi/App_Data/app.db` (gitignored; the connection string is `ConnectionStrings:App`). Every environment calls `EnsureCreated` at startup, because the e2e runs the API in Production. Only Development then seeds each empty table from the entity's seed file. The e2e and the UI gates point the API at a throwaway file, so they never touch a developer's database. There is no migration tooling: `EnsureCreated` does not alter an existing database, so adding an entity to one that already exists means deleting the file or adopting migrations, which is the adopting application's decision.
+Storage is EF Core with SQLite, one `AppDbContext`. The file defaults to `bff/src/AppApi/App_Data/app.db` (gitignored; the connection string is `ConnectionStrings:App`). Every environment calls `EnsureCreated` at startup, because the e2e runs the API in Production. Only Development then seeds each empty table from the entity's seed file. The e2e and the UI gates point the API at a throwaway file, so they never touch a developer's database. There is no migration tooling: `EnsureCreated` does not alter an existing database, so adding an entity to one that already exists leaves that entity without a table. Startup compares the model's tables with `sqlite_master` and fails, naming the file and the missing tables, rather than letting the entity's endpoints answer 500. The fix is to delete the file (Development reseeds it) or adopt migrations, which is the adopting application's decision.
 
 ### 2. Shared team data
 
@@ -65,7 +65,7 @@ With the faked sign-in gone (`allowLoopbackStandalone` was removed; see the part
 - Only zod rules that JSON Schema can carry reach the server. A rule that needs `refine` has to be written server-side by hand, and `npm run contracts` refuses the schema until it is.
 - SQLite with `EnsureCreated` is a development store. Production use needs a database and a migration workflow chosen by the adopting application.
 - The UI gates are slower and need .NET installed.
-- A working copy older than this change may hold a stale, gitignored `bff/src/AppApi/App_Data/app.db` whose tables do not match the current entities. Delete it.
+- Every new entity needs the developer to delete `bff/src/AppApi/App_Data/app.db` once, because the existing file has no table for it. Startup says so and names the file.
 - Last write wins; there is no optimistic concurrency, paging or server-side search, and no per-user data.
 
 ## Rejected alternatives
@@ -87,3 +87,7 @@ How the zod types reach C#:
 | 3 | OpenAPI from the .NET side, TypeScript generated from it | Reverses the source of truth: the server becomes the source, contradicting "zod is the source". |
 
 Also rejected: a hand-written C# DTO or validator that restates a zod rule, and any sample that infrastructure (the e2e, `dev-stack.mjs`, `BffHost`, the BFF library) depends on.
+
+## Deviation from the design
+
+The design says the app shell's nav reads entity routes from the generated routes, with no hard-coded sample entries. It does not. `src/app/app-shell.view-model.ts` holds a hard-coded nav array, and `check:removable` removes the sample entries from it by their labels, which `samples.json` lists in `navLabels`. Reading the nav from the routes would need each route to carry a label and an icon, and the generator does not know either. The cost is one more place a new entity's link is added by hand (the README's "Then add a navigation link"), and one more list, `navLabels`, that has to name every nav entry a sample owns.

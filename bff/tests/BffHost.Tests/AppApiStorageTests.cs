@@ -64,6 +64,35 @@ public sealed class AppApiStorageTests : IAsyncLifetime
         Assert.Equal(0, Count("Widgets"));
     }
 
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Production")]
+    public void Startup_FailsNamingTheFileAndTheTables_WhenAnEntityWasAddedToAnExistingDatabase(string environment)
+    {
+        // A database from before the Gadget entity existed: it has tables, so EnsureCreated leaves it alone.
+        using (var conn = new SqliteConnection($"Data Source={DbPath};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE \"Widgets\" (\"Id\" TEXT NOT NULL PRIMARY KEY, \"Name\" TEXT NOT NULL)";
+            cmd.ExecuteNonQuery();
+        }
+
+        using var grown = new AppApiTestFactory(
+            _idp,
+            new Dictionary<string, string?> { ["ConnectionStrings:App"] = $"Data Source={DbPath}" },
+            [new FakeWidgetModule(), new FakeGadgetModule()],
+            environment);
+
+        var error = Assert.ThrowsAny<Exception>(() => grown.CreateClient());
+
+        var text = error.ToString();
+        Assert.Contains("Gadgets", text);
+        Assert.DoesNotContain("\"Widgets\"", text);
+        Assert.Contains(DbPath, text);
+        Assert.Contains("delete", text, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public void Seed_RunsInDevelopmentOnly_AndOnlyIntoAnEmptyTable()
     {

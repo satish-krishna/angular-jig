@@ -1,6 +1,7 @@
 using AppApi.Entities;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace AppApi.Data;
 
@@ -14,7 +15,8 @@ public static class DatabaseStartup
     {
         // Resolved when the context is first built, so configuration added after Program runs (a test host's) counts.
         services.AddDbContext<AppDbContext>((sp, options) => options
-            .UseSqlite(ResolveConnectionString(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IHostEnvironment>().ContentRootPath)));
+            .UseSqlite(ResolveConnectionString(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IHostEnvironment>().ContentRootPath))
+            .ReplaceService<IModelCacheKeyFactory, ModuleSetModelCacheKeyFactory>());
 
         services.AddSingleton<DeleteHandlerRegistry>();
 
@@ -59,6 +61,7 @@ public static class DatabaseStartup
         }
 
         await db.Database.EnsureCreatedAsync(ct);
+        await EnsureEveryTableExistsAsync(db, dataSource, ct);
 
         if (env.IsDevelopment())
         {
@@ -69,6 +72,28 @@ public static class DatabaseStartup
                     await module.SeedAsync(db, ct);
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// EnsureCreated leaves a database that already has tables exactly as it is, so an entity added after the file
+    /// was made has no table. Fail at startup, naming the file, instead of letting its endpoints answer 500.
+    /// </summary>
+    private static async Task EnsureEveryTableExistsAsync(AppDbContext db, string dataSource, CancellationToken ct)
+    {
+        var existing = await db.Database
+            .SqlQueryRaw<string>("SELECT name AS \"Value\" FROM sqlite_master WHERE type = 'table'")
+            .ToListAsync(ct);
+        var missing = db.Model.GetEntityTypes()
+            .Select(t => t.GetTableName())
+            .Where(name => name is not null && !existing.Contains(name, StringComparer.OrdinalIgnoreCase))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        if (missing.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The database {dataSource} has no table for: {string.Join(", ", missing)}. It was created before those entities were added, and EnsureCreated never alters an existing database. "
+                + "Delete the file and restart; Development reseeds it. A database holding data you keep needs migrations, which this template does not ship.");
         }
     }
 

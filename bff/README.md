@@ -18,7 +18,7 @@ dotnet dev-certs https --trust     # once per machine
 node bff/scripts/dev-stack.mjs     # from the repository root
 ```
 
-This starts DevIdp (`http://localhost:5100`), `AppApi` (`http://localhost:5002`), the BFF (`https://localhost:5001`) and `ng serve`. Open `https://localhost:5001`, not port 4200: the BFF serves the SPA and owns the session. Sign in as `commander` / `dev-password` or `operator` / `dev-password`. Ctrl+C stops everything. An older working copy may hold a stale, gitignored `bff/src/AppApi/App_Data/app.db` from before the data moved to `AppApi`; delete it, and the API recreates it (`EnsureCreated` never alters an existing database).
+This starts DevIdp (`http://localhost:5100`), `AppApi` (`http://localhost:5002`), the BFF (`https://localhost:5001`) and `ng serve`. Open `https://localhost:5001`, not port 4200: the BFF serves the SPA and owns the session. Sign in as `commander` / `dev-password` or `operator` / `dev-password`. Ctrl+C stops everything. After you generate a new entity, delete the gitignored `bff/src/AppApi/App_Data/app.db`: `EnsureCreated` never alters a database that already has tables, so `AppApi` stops at startup, naming the file and the missing tables, until you do. Development reseeds the new file.
 
 ## How a call reaches an API
 
@@ -40,7 +40,7 @@ flowchart LR
 
 Behind the BFF, `AppApi` serves shared team data: guests read it, signed-in users write it (`ReadData` and `WriteData` policies; the guest app token is refused on writes). Each entity is a generated `IEntityModule` (EF model, five endpoints, seed loader, reference pruning), listed in `Entities/EntityRegistry.g.cs`, so `Program.cs` names no entity. The request and write types are C# records generated at build from `Contracts/<entity>.schema.json`, which `npm run contracts` derives from the zod schemas in the SPA, and every POST and PUT body is validated against that same JSON Schema. Add an entity with `ng generate slice --spec specs/<entity>.json`; it writes the module, its tests, the contract, the registry line and the `Bff:ApiRoutes` entries together. The reasoning is in [ADR-0006](../docs/adr/0006-app-api-and-generated-contracts.md).
 
-Storage is SQLite at `App_Data/app.db` (`ConnectionStrings:App`). Every environment creates the schema at startup; only Development seeds empty tables. The e2e and the UI gates use a throwaway file.
+Storage is SQLite at `App_Data/app.db` (`ConnectionStrings:App`). Every environment creates the schema at startup and refuses to start when an existing file lacks a table the model needs; only Development seeds empty tables. The e2e and the UI gates use a throwaway file.
 
 ## Add an API route
 

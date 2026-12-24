@@ -24,9 +24,9 @@ Each of these is tested. If a change needs one of them to move, say so and stop;
 ## AppApi, entities and contracts
 
 - `AppApi` serves shared team data: `ReadData` takes a user token or the guest app token, `WriteData` takes a user token only. A new endpoint declares one of them; never let the app token write.
-- Entities are generated modules registered in `Entities/EntityRegistry.g.cs` (`ng generate slice --spec specs/<entity>.json`). `Program.cs`, `AppDbContext` and the test infrastructure name no entity. Do not hand-edit a `*Module.cs` or the registry: change the spec and regenerate.
+- Entities are generated modules registered in `Entities/EntityRegistry.g.cs` (`ng generate slice --spec specs/<entity>.json`). `Program.cs`, `AppDbContext` and the test infrastructure name no entity. Edit a `*Module.cs` in place for a small addition; reshape it through the spec and `--force`, which replaces the whole file. Never hand-edit the registry.
 - The C# types and the body validation come from `Contracts/<entity>.schema.json`, derived from the zod schema (`npm run contracts`). Never write a C# DTO or validator that restates a zod rule. `npm run check:contracts` fails on a contract that differs from its schema.
-- A stale gitignored `App_Data/app.db` from an older working copy has tables that no longer match the entities. Delete it.
+- After you add an entity, delete the gitignored `App_Data/app.db`. `EnsureCreated` never alters a database that already has tables, so startup fails naming the file and the missing tables (in every environment) until you do; Development reseeds the new file.
 
 ## Done means
 

@@ -28,7 +28,7 @@ DevIdp has two users, both with the password `dev-password`:
 
 You can also continue as a guest. Guests read the shared team data; only signed-in users write it. The BFF, DevIdp, `AppApi` and their checks are described in [bff/README.md](bff/README.md).
 
-An older working copy may hold a stale, gitignored `bff/src/AppApi/App_Data/app.db` from before the data moved to `AppApi`. Delete it and the API recreates it.
+The dev database is a gitignored file, `bff/src/AppApi/App_Data/app.db`. After you add an entity, `AppApi` refuses to start until you delete that file, because a database that already has tables is never altered. Development reseeds it on the next start. The message names the file and the missing tables.
 
 ## Add an entity
 
