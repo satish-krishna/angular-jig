@@ -511,7 +511,9 @@ public sealed partial class SessionLifecycleService(
 
     /// <summary>
     /// Strict local returnUrl validation: must start with a single '/', rejecting '//', '/\',
-    /// encoded backslash (%5C), and raw or percent-encoded control characters.
+    /// encoded backslash (%5C), raw or percent-encoded control characters, and "." or ".." path
+    /// segments (raw or %2E-encoded), which a browser removes before resolving: "/.//evil.example"
+    /// resolves to the path "//evil.example", a scheme-relative URL to another host.
     /// </summary>
     public static string NormalizeLocalReturnUrl(string? returnUrl)
     {
@@ -527,7 +529,8 @@ public sealed partial class SessionLifecycleService(
             || trimmed.Contains('\\')
             || trimmed.Contains("%5c", StringComparison.OrdinalIgnoreCase)
             || HasRawControlChars(trimmed)
-            || EncodedControlCharRegex().IsMatch(trimmed))
+            || EncodedControlCharRegex().IsMatch(trimmed)
+            || DotSegmentRegex().IsMatch(PathPart(trimmed)))
         {
             return "/";
         }
@@ -550,6 +553,16 @@ public sealed partial class SessionLifecycleService(
 
     [GeneratedRegex("%(0[0-9a-fA-F]|1[0-9a-fA-F]|7[fF])", RegexOptions.CultureInvariant)]
     private static partial Regex EncodedControlCharRegex();
+
+    // A whole path segment of "." or "..", each dot raw or as %2E.
+    [GeneratedRegex(@"(^|/)(\.|%2[eE]){1,2}(/|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex DotSegmentRegex();
+
+    private static string PathPart(string url)
+    {
+        var end = url.IndexOfAny(['?', '#']);
+        return end < 0 ? url : url[..end];
+    }
 
     private string BuildSignInErrorRedirect(string errorCode)
     {

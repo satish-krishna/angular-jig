@@ -382,7 +382,10 @@ export function normalizeLocalReturnUrl(value: string | null | undefined): strin
     trimmed.startsWith('/\\') ||
     trimmed.includes('\\') ||
     /%5c/i.test(trimmed) ||
-    /%(0[0-9a-f]|1[0-9a-f]|7f)/i.test(trimmed)
+    /%(0[0-9a-f]|1[0-9a-f]|7f)/i.test(trimmed) ||
+    // A "." or ".." segment, raw or %2E-encoded: a browser removes it before resolving, so
+    // '/.//evil.example' becomes the path '//evil.example', a scheme-relative URL to another host.
+    /(^|\/)(\.|%2e){1,2}(\/|$)/i.test(trimmed.split(/[?#]/, 1)[0])
   ) {
     return '/';
   }

@@ -39,8 +39,10 @@ public static class BffEndpoints
           const toSafeSameOrigin = (candidate) => {
             try {
               const resolved = new URL(candidate, window.location.origin);
+              // Navigate to the absolute URL: a bare pathname such as '//evil.example', left by a
+              // collapsed dot segment, would be read as a scheme-relative URL to another host.
               if (resolved.origin === window.location.origin) {
-                return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+                return resolved.href;
               }
             } catch {
               // Fall through to safe default.

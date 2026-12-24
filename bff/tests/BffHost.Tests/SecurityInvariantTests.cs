@@ -229,7 +229,12 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         goodScriptReq.Headers.Add("Sec-Fetch-Dest", "script");
         using var goodScriptRes = await client.SendAsync(goodScriptReq);
         Assert.Equal(HttpStatusCode.OK, goodScriptRes.StatusCode);
-        Assert.Contains("window.location.origin", await goodScriptRes.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var script = await goodScriptRes.Content.ReadAsStringAsync();
+        Assert.Contains("window.location.origin", script, StringComparison.Ordinal);
+        // The trampoline navigates to the resolved absolute URL. Rebuilding it from the pathname
+        // turns '/.//evil.example' into '//evil.example', which the browser reads as another host.
+        Assert.Contains("return resolved.href;", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("resolved.pathname", script, StringComparison.Ordinal);
 
         using var badScriptReq = new HttpRequestMessage(HttpMethod.Get, "/bff/callback.js");
         badScriptReq.Headers.Add("Sec-Fetch-Site", "cross-site");

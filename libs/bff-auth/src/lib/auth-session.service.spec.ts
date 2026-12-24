@@ -130,6 +130,15 @@ describe('@angular-jig/bff-auth AuthSessionService', () => {
     expect(normalizeLocalReturnUrl('/reports?tab=1')).toBe('/reports?tab=1');
   });
 
+  it('rejects returnUrl values with dot segments, which a browser resolves to a path starting with //', () => {
+    for (const value of ['/.//evil.example', '/%2e//evil.example', '/..//evil.example', '/a/%2E%2E//evil.example', '/a/.']) {
+      expect(normalizeLocalReturnUrl(value), value).toBe('/');
+    }
+    for (const value of ['/files/report.v2', '/.well-known/x', '/a/...', '/search?q=../x', '/page#./section']) {
+      expect(normalizeLocalReturnUrl(value), value).toBe(value);
+    }
+  });
+
   it('stores, reads, and removes session key/value items using BFF-configured modes', async () => {
     const item = {
       key: 'tx.primary',
