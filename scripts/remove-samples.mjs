@@ -1,5 +1,4 @@
 // remove-samples. Deletes the sample entities that samples.json lists from this working tree: the deletion check:removable proves in a scratch copy, applied for real.
-// from this working tree: the deletion check:removable proves in a scratch copy, applied for real.
 //
 //   node scripts/remove-samples.mjs
 //
