@@ -116,3 +116,7 @@ docs/adr/           the decisions behind the BFF and the data layer
 ## Stack
 
 Angular 22, TypeScript, signals and Signal Forms, zod, spartan/ui (Brain and Helm), Tailwind 4, lucide icons, Vitest, Playwright, ESLint with custom rules, stylelint. Behind it: .NET 10, ASP.NET Core, YARP, OpenIddict for the local identity provider, EF Core with SQLite.
+
+## License
+
+[MIT](LICENSE).
