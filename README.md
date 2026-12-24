@@ -42,7 +42,7 @@ That one command writes the whole vertical slice: the zod schemas and the commit
 
 ## Delete the samples
 
-The repository ships sample entities: the specs in `specs/` that `samples.json` names, with hand-written screens built on their generated services. `samples.json` lists everything that belongs to them besides what their specs generate. To remove them, delete what `samples.json` lists and what those specs generate, drop their routes and navigation entries, and regenerate the entity registry.
+The repository ships sample entities: the specs in `specs/` that `samples.json` names, with hand-written screens built on their generated services. `samples.json` lists everything that belongs to them besides what their specs generate. To remove them, commit or stash your work and run `node scripts/remove-samples.mjs`. It refuses on a dirty git tree, so `git checkout . && git clean -fd` undoes it. It deletes what `samples.json` lists and what those specs generate, drops their routes, navigation entries and `Bff:ApiRoutes`, regenerates the entity registry, empties `samples.json`, and prints what it removed. Then run `npm run build` and `npm test`.
 
 `npm run check:removable` does exactly that in a scratch copy of the tree, proves that no remaining file names a sample (this README and `CLAUDE.md` included), and then runs the build, the unit tests, the lint, the BFF tests, the UI gates and the DevIdp e2e against what is left. If it passes, the samples are removable. If it fails, something permanent has started to depend on one. Your own entities are not samples and are never listed in `samples.json`.
 
