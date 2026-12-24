@@ -84,6 +84,7 @@ const hadDist = existsSync(join(root, 'dist'));
 let exitCode = 0;
 const createdSpecs = []; // spec files step 6 adds under specs/, removed again in the restore
 let createdSpecsDir = false;
+let builtRelease = false;
 try {
   // 1. Generate with the real CLI.
   let generated = 0;
@@ -173,6 +174,11 @@ try {
   );
 
   // 3b. Boot the generated manage routes in a real browser (check-boot builds the development configuration itself).
+  // The boot check starts the real stack from the Release binaries, so they must already contain the generated
+  // modules: a stale AppApi answers 404 for /api/books and the page logs it.
+  builtRelease = true;
+  const release = run('dotnet', ['build', 'bff/BffHost.sln', '-c', 'Release', '--nologo', '-v', 'q']);
+  record('dotnet build bff/BffHost.sln -c Release with the generated modules', release.status === 0, release.status === 0 ? '' : release.out.split(NL).filter((l) => l.trim()).slice(-25).join(NL));
   const boot = run('node', ['harness/gate/check-boot.mjs', '--route', 'books', '--route', 'members', '--route', 'loans']);
   record('boot check: books, members, loans render with no runtime errors', boot.status === 0 && /boot check passed/.test(boot.out), boot.status === 0 ? '3 routes' : boot.out.split(NL).filter((l) => l.trim()).slice(-25).join(NL));
 
@@ -270,6 +276,9 @@ try {
     }
   }
   if (!hadDist) rmSync(join(root, 'dist'), { recursive: true, force: true });
+  // The Release binaries now hold the generated modules; rebuild them from the restored sources so the next gate that
+  // starts the real stack does not serve routes the committed tree does not have.
+  if (builtRelease) run('dotnet', ['build', 'bff/BffHost.sln', '-c', 'Release', '--nologo', '-v', 'q']);
   const left = run('git', ['status', '--porcelain', '--', ...OWNED]).out.trim();
   record('src/app and the generated BFF files restored to the committed state', left === '', left);
 }

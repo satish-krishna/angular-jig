@@ -83,7 +83,7 @@ npm run check:responsive # 375 / 768 / 1280
 npm run check:contrast   # WCAG AA over the design tokens
 npm run check:wiring     # no orphaned members
 npm run check:contracts  # every committed JSON Schema contract matches its zod schema (also part of lint)
-npm run check:removable  # delete every sample in a scratch copy, run the board there (slow: a full run, about 10 minutes)
+npm run check:removable  # delete every sample in a scratch copy, run the board there (slow: about 4 minutes)
 ```
 
 The UI gates (`check:boot`, `check:interaction`, `check:responsive`, and `check:removable`) start the real stack, not a static server: DevIdp, `AppApi` on a throwaway database and `BffHost` serving the build, with a DevIdp sign-in in Playwright. They need .NET 10 and cost about 2.5 to 3 minutes each. `check:boot` builds into `dist/boot-check` itself; `check:interaction` and `bff/scripts/check-csp-nonces.mjs` need `npm run build` and `dotnet build bff/BffHost.sln -c Release` first. Never run two gates that start the stack at once: they share ports 5001, 5002 and 5100.
