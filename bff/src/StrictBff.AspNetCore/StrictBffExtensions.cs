@@ -83,18 +83,25 @@ public static class StrictBffExtensions
 
         // Forwarded headers rewrite Connection.RemoteIpAddress, which keys every per-client limit, so
         // they are read only from a proxy the deployment names. ForwardedHeadersMiddleware trusts every
-        // sender when both of its lists are empty, so with no Bff:KnownProxies it is not added at all.
-        if (runtimeOptions.KnownProxies.Count > 0)
+        // sender when both of its lists are empty, so with no Bff:KnownProxies and no Bff:KnownNetworks
+        // it is not added at all.
+        if (runtimeOptions.KnownProxies.Count > 0 || runtimeOptions.KnownNetworks.Count > 0)
         {
             var forwardedHeadersOptions = new ForwardedHeadersOptions
             {
                 ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+                ForwardLimit = runtimeOptions.ForwardLimit,
             };
             forwardedHeadersOptions.KnownIPNetworks.Clear();
             forwardedHeadersOptions.KnownProxies.Clear();
             foreach (var proxyIp in runtimeOptions.KnownProxies)
             {
                 forwardedHeadersOptions.KnownProxies.Add(IPAddress.Parse(proxyIp));
+            }
+
+            foreach (var network in runtimeOptions.KnownNetworks)
+            {
+                forwardedHeadersOptions.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
             }
 
             app.UseForwardedHeaders(forwardedHeadersOptions);
@@ -140,6 +147,20 @@ public static class StrictBffExtensions
                 throw new InvalidOperationException(
                     $"Bff:KnownProxies holds '{proxyIp}', which is not an IP address. Each entry must be the exact address of a trusted reverse proxy.");
             }
+        }
+
+        foreach (var network in options.KnownNetworks)
+        {
+            if (!network.Contains('/') || !System.Net.IPNetwork.TryParse(network, out _))
+            {
+                throw new InvalidOperationException(
+                    $"Bff:KnownNetworks holds '{network}', which is not a network in CIDR form such as 10.240.0.0/16.");
+            }
+        }
+
+        if (options.ForwardLimit < 1)
+        {
+            throw new InvalidOperationException($"Bff:ForwardLimit is {options.ForwardLimit}; it must be at least 1.");
         }
 
         ValidateClientAuthentication(options.Oidc, environment);

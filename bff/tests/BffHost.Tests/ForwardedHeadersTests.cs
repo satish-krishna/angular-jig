@@ -54,6 +54,39 @@ public sealed class ForwardedHeadersTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WithAKnownNetwork_XForwardedForFromAnAddressInsideItIsApplied()
+    {
+        using var factory = new BffTestAppFactory(_downstream.BaseUrl, extraConfig: new Dictionary<string, string?>
+        {
+            ["Bff:MaxPendingAuthTransactionsPerIp"] = "2",
+            ["Bff:KnownNetworks:0"] = "203.0.113.0/24",
+        });
+
+        var statuses = new List<int>();
+        for (var i = 1; i <= 3; i++)
+        {
+            statuses.Add(await StartLoginAsync(factory, forwardedFor: $"198.51.100.{i}"));
+        }
+
+        Assert.All(statuses, status => Assert.Equal(StatusCodes.Status302Found, status));
+    }
+
+    [Theory]
+    [InlineData("Bff:KnownNetworks:0", "203.0.113.0")]
+    [InlineData("Bff:KnownNetworks:0", "not-a-network/24")]
+    [InlineData("Bff:ForwardLimit", "0")]
+    public void AnInvalidForwardingSetting_FailsStartup(string key, string value)
+    {
+        using var factory = new BffTestAppFactory(_downstream.BaseUrl, extraConfig: new Dictionary<string, string?>
+        {
+            [key] = value,
+        });
+
+        var error = Assert.ThrowsAny<Exception>(() => factory.CreateHttpsClient());
+        Assert.Contains(key.Split(':')[0] + ":" + key.Split(':')[1], Flatten(error), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AnUnparseableKnownProxy_FailsStartup()
     {
         using var factory = new BffTestAppFactory(_downstream.BaseUrl, extraConfig: new Dictionary<string, string?>

@@ -54,9 +54,22 @@ public sealed class BffOptions
     /// <summary>
     /// Exact IP addresses of the reverse proxies whose X-Forwarded-For and X-Forwarded-Proto are
     /// trusted. Empty (the default) means forwarded headers are ignored and the connection's own
-    /// address keys every per-client limit. Behind a TLS-terminating proxy, list it here.
+    /// address keys every per-client limit. Behind a TLS-terminating proxy, list it here, or its
+    /// network in <see cref="KnownNetworks"/>.
     /// </summary>
     public List<string> KnownProxies { get; set; } = [];
+
+    /// <summary>
+    /// Networks in CIDR form (for example 10.240.0.0/16) whose addresses are trusted proxies, for an
+    /// ingress whose addresses change. Same rules as <see cref="KnownProxies"/>.
+    /// </summary>
+    public List<string> KnownNetworks { get; set; } = [];
+
+    /// <summary>
+    /// How many proxy hops to read from X-Forwarded-For, right to left (default 1). A CDN in front of
+    /// an ingress is 2, and each hop's address must then be a known proxy or inside a known network.
+    /// </summary>
+    public int ForwardLimit { get; set; } = 1;
     public OidcOptions Oidc { get; set; } = new();
     public GuestSessionOptions Guest { get; set; } = new();
     public SessionDataOptions SessionData { get; set; } = new();
