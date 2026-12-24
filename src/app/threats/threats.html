@@ -68,6 +68,10 @@
     <hlm-field-error>{{ message }}</hlm-field-error>
   }
 
+  @if (vm.missionsError(); as message) {
+    <hlm-field-error>{{ message }}</hlm-field-error>
+  }
+
   <!-- Table (desktop) & Cards (mobile) -->
   <div class="threats__table">
     <table hlmTable>
@@ -106,7 +110,13 @@
               </span>
             </td>
             <td hlmTd>{{ threat.location }}</td>
-            <td hlmTd>{{ vm.missionCount(threat.id) }}</td>
+            <td hlmTd>
+              @if (vm.missionsError()) {
+                <span>n/a</span>
+              } @else {
+                {{ vm.missionCount(threat.id) }}
+              }
+            </td>
             @if (vm.canWrite()) {
               <td hlmTd>
                 <div class="threats__actions-group">
@@ -208,7 +218,11 @@
           </div>
           <div class="threats__row">
             <span hlmMuted>Missions</span>
-            <span>{{ vm.missionCount(threat.id) }}</span>
+            @if (vm.missionsError()) {
+              <span>n/a</span>
+            } @else {
+              <span>{{ vm.missionCount(threat.id) }}</span>
+            }
           </div>
           @if (vm.canWrite()) {
             <div class="threats__card-actions">

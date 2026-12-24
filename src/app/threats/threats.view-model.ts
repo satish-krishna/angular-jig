@@ -19,6 +19,9 @@ export class ThreatsViewModel {
   readonly loading = this.threatService.loading;
   readonly loadError = this.threatService.error;
 
+  /** Why the missions list failed to load, or null. Without it the Missions column reads 0 for every threat. */
+  readonly missionsError = this.missionService.error;
+
   /** Guests read; only a signed-in user sees the controls that write. The BFF and the API enforce it regardless. */
   readonly canWrite = computed(() => this.session.isAuthenticated());
   readonly columnCount = computed(() => 6 + (this.canWrite() ? 1 : 0));

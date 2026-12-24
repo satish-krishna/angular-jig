@@ -123,6 +123,8 @@
               </hlm-card>
             }
           </div>
+        } @else if (vm.missionsError(); as message) {
+          <hlm-field-error>{{ message }}</hlm-field-error>
         } @else {
           <p hlmMuted>No missions on record for this hero.</p>
         }

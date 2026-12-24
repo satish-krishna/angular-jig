@@ -51,6 +51,9 @@ export class HeroDetailViewModel {
   // The missions list reloads whenever a hero changes; keep it on screen meanwhile.
   private readonly allMissions = keepWhileLoading(this.missionService.missions, this.missionService.loading);
 
+  /** Why the missions list failed to load, or null. Without it a failed load reads as "no missions". */
+  readonly missionsError = this.missionService.error;
+
   readonly missions = computed(() => {
     const id = this.heroId();
     return id ? this.allMissions().filter((m) => m.heroIds.includes(id)) : [];

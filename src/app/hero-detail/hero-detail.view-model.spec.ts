@@ -6,6 +6,7 @@ import { AuthSessionService } from '@angular-jig/bff-auth';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
 import type { Hero } from '../hero/hero.schema';
+import { MissionService } from '../mission/mission.service';
 import { HeroDetailViewModel } from './hero-detail.view-model';
 
 const HERO: Hero = {
@@ -79,6 +80,18 @@ describe('HeroDetailViewModel', () => {
     expect(vm.tab()).toBe('edit');
     expect(vm.saveError()).not.toBeNull();
     expect(vm.hero()?.name).toBe('Silverwing');
+  });
+
+  it('exposes why the missions list failed to load, so the Missions tab does not call it empty', async () => {
+    expect(vm.missionsError()).toBeNull();
+
+    TestBed.inject(MissionService).reload();
+    TestBed.tick();
+    http.expectOne('/api/missions').flush(null, { status: 503, statusText: 'Service Unavailable' });
+    await Promise.resolve();
+    TestBed.tick();
+
+    expect(vm.missionsError()).toBe('Could not load missions (503).');
   });
 
   it('retires through the API and leaves the screen only after it succeeds', async () => {

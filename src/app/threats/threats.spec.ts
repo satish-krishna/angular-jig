@@ -85,6 +85,30 @@ describe('Threats screen wiring', () => {
     expect(vm.editingThreat()).toBeUndefined();
   });
 
+  it('says the missions failed to load instead of showing a count of zero', async () => {
+    await TestBed.configureTestingModule({
+      imports: [Threats],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: AuthSessionService, useValue: { isAuthenticated: () => true } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(Threats);
+    TestBed.tick();
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/threats').flush(THREATS);
+    http.expectOne('/api/missions').flush(null, { status: 503, statusText: 'Service Unavailable' });
+    await fixture.whenStable();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.textContent).toContain('Could not load missions (503).');
+    // The Missions cell of the one threat row: not a number that reads as "no missions".
+    const cells = root.querySelectorAll('tbody tr td');
+    expect(cells[5].textContent?.trim()).not.toMatch(/^\d+$/);
+  });
+
   it('renders no write control for a guest', async () => {
     authenticated = false;
     const fixture = await render();
