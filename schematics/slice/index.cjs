@@ -3,7 +3,7 @@
 /**
  * The `slice` schematic: reads one spec file and emits the kinds it lists, or the subset --kinds names.
  *
- *   ng generate slice --spec specs/hero.json [--kinds entity|form|manage[,...]] [--force]
+ *   ng generate slice --spec specs/<entity>.json [--kinds entity|form|manage[,...]] [--force]
  *
  * Plain CommonJS, no compile step. Deterministic: the same spec yields byte-identical files.
  *
@@ -18,14 +18,18 @@
 
 const { SchematicsException } = require('@angular-devkit/schematics');
 const { parseSpec } = require('./spec-schema.cjs');
-const { buildContext, kebab, GENERATED_HEADER, PLACEHOLDER_MARKER } = require('./lib/naming.cjs');
+const { buildContext, kebab, GENERATED_HEADER, GENERATED_MARKER, PLACEHOLDER_MARKER } = require('./lib/naming.cjs');
 const entity = require('./lib/emit-entity.cjs');
 const { form, formTemplate, formStyles } = require('./lib/emit-form.cjs');
 const manage = require('./lib/emit-manage.cjs');
 const { addRoute, RoutesError } = require('./lib/routes.cjs');
+const dotnet = require('./lib/emit-dotnet.cjs');
+const { upsertApiRoutes } = require('./lib/app-settings.cjs');
+const { renderRegistry, findModules, withEol, ENTITIES_DIR, REGISTRY_PATH } = require('./lib/registry.cjs');
 const { formatSource } = require('./lib/format.cjs');
 
 const ROUTES_FILE = 'src/app/app.routes.ts';
+const APP_SETTINGS_FILE = 'bff/src/BffHost/appsettings.json';
 const KIND_ORDER = ['entity', 'form', 'manage'];
 
 /** What each kind imports from the others. */
@@ -41,11 +45,14 @@ function generateFiles(spec, kinds = spec.kinds) {
   const ctx = buildContext(spec);
   const files = new Map();
   if (kinds.includes('entity')) {
-    files.set(ctx.paths.model, entity.model(ctx));
     files.set(ctx.paths.schema, entity.schema(ctx));
+    files.set(ctx.paths.contract, entity.contract(ctx));
+    files.set(ctx.paths.entityChanges, entity.entityChanges());
     files.set(ctx.paths.service, entity.service(ctx));
-    files.set(ctx.paths.example, entity.exampleData(ctx));
+    files.set(ctx.paths.seed, entity.seed(ctx));
     files.set(ctx.paths.serviceSpec, entity.serviceSpec(ctx));
+    files.set(ctx.paths.dotnetModule, dotnet.dotnetModule(ctx));
+    files.set(ctx.paths.dotnetTests, dotnet.dotnetTests(ctx));
   }
   if (kinds.includes('form')) {
     files.set(ctx.paths.form, form(ctx));
@@ -95,7 +102,7 @@ function selectKinds(option, spec, specPath) {
  * Throws one readable message per missing dependency.
  */
 function checkDependencies(tree, ctx, kinds, specPath) {
-  const onDisk = { entity: [ctx.paths.model, ctx.paths.schema, ctx.paths.service], form: [ctx.paths.form] };
+  const onDisk = { entity: [ctx.paths.schema, ctx.paths.service], form: [ctx.paths.form] };
   const problems = [];
   for (const kind of kinds) {
     for (const dep of NEEDS[kind]) {
@@ -141,6 +148,16 @@ function checkRefTargets(tree, spec) {
     if (target.plural !== f.ref.plural) {
       problems.push(`${f.name}: ref plural "${f.ref.plural}" does not match "${target.plural}" in specs/${kebab(f.ref.entity)}.json`);
     }
+    // Seeds bypass the API's reference check, so an example naming a record the target's examples do not hold would seed a dangling reference.
+    const ids = new Set((target.examples ?? []).map((_row, n) => String(n + 1)));
+    (spec.examples ?? []).forEach((row, n) => {
+      const named = f.many ? row[f.name] ?? [] : row[f.name] ? [row[f.name]] : [];
+      for (const id of named) {
+        if (!ids.has(id)) {
+          problems.push(`examples[${n}].${f.name}: ${JSON.stringify(id)} is not an example id of ${f.ref.entity} (specs/${kebab(f.ref.entity)}.json has ${ids.size})`);
+        }
+      }
+    });
     const label = target.fields.find((t) => t.name === f.ref.label);
     if (!label) problems.push(`${f.name}: ref label "${f.ref.label}" is not a field of ${f.ref.entity}`);
     else if (!LABEL_TYPES.includes(label.type)) {
@@ -148,6 +165,28 @@ function checkRefTargets(tree, spec) {
     }
   }
   return problems;
+}
+
+/**
+ * The registry source after this run: every generated module already in the tree, plus this entity's.
+ * Keeps the line endings the file already has.
+ * @param {import('@angular-devkit/schematics').Tree} tree
+ * @param {ReturnType<typeof buildContext>} ctx
+ */
+function registryWith(tree, ctx) {
+  const dir = tree.getDir(ENTITIES_DIR);
+  const folders = new Set(dir.subdirs.map(String));
+  folders.add(ctx.Plural);
+  const modules = findModules({
+    folders: [...folders],
+    list: (folder) => (folder === ctx.Plural ? [`${ctx.Entity}Module.cs`] : []).concat(dir.dir(folder).subfiles.map(String)),
+    read: (folder, name) =>
+      folder === ctx.Plural && name === `${ctx.Entity}Module.cs`
+        ? GENERATED_MARKER
+        : tree.read(`${ENTITIES_DIR}/${folder}/${name}`)?.toString('utf8'),
+  });
+  const existing = tree.read(REGISTRY_PATH)?.toString('utf8');
+  return withEol(renderRegistry(modules), existing);
 }
 
 /**
@@ -183,6 +222,12 @@ function slice(options) {
     }
     const ctx = buildContext(spec);
     checkDependencies(tree, ctx, kinds, specPath);
+    if (kinds.includes('entity')) {
+      const problems = dotnet.dotnetProblems(ctx);
+      if (problems.length) {
+        throw new SchematicsException(`Spec file ${specPath} cannot be stored by the .NET module:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+      }
+    }
     const files = generateFiles(spec, kinds);
 
     let routesSource = null;
@@ -203,20 +248,48 @@ function slice(options) {
       routesSource = routed.source;
     }
 
+    // The two shared files an entity touches on the server: its BFF routes and the module registry.
+    let settingsSource = null;
+    let registrySource = null;
+    if (kinds.includes('entity')) {
+      const settings = tree.read(APP_SETTINGS_FILE);
+      if (!settings) throw new SchematicsException(`Cannot add the BFF routes: ${APP_SETTINGS_FILE} does not exist.`);
+      try {
+        const upserted = upsertApiRoutes(settings.toString('utf8'), spec.plural);
+        if (upserted.changed) settingsSource = upserted.text;
+      } catch (e) {
+        throw new SchematicsException(`Cannot add the BFF routes to ${APP_SETTINGS_FILE}: ${e.message}`);
+      }
+      registrySource = registryWith(tree, ctx);
+    }
+
     const formatted = new Map();
     for (const [path, content] of files) formatted.set(path, await formatSource(path, content));
     if (routed && routed.added) routesSource = await formatSource(ROUTES_FILE, routesSource);
 
+    let newModule = false;
     for (const [path, content] of formatted) {
       const existing = tree.read(path);
       if (!existing) {
         tree.create(path, content);
+        if (path.endsWith('Module.cs')) newModule = true;
         continue;
       }
       const text = existing.toString('utf8');
       if (text.replace(/\r\n/g, '\n') === content) context.logger.info(`Unchanged: ${path}`);
       else if (text.includes(PLACEHOLDER_MARKER)) tree.overwrite(path, content);
       else tree.create(path, content); // refused by the CLI unless --force, which overwrites
+    }
+    if (newModule) {
+      context.logger.info(
+        `${ctx.Entity} is a new table: if bff/src/AppApi/App_Data/app.db exists, delete it before AppApi next starts. EnsureCreated never adds a table to a database that already has tables, so AppApi refuses to start until you do; Development reseeds the new file.`,
+      );
+    }
+    if (settingsSource !== null) tree.overwrite(APP_SETTINGS_FILE, settingsSource);
+    if (registrySource !== null) {
+      const current = tree.read(REGISTRY_PATH);
+      if (!current) tree.create(REGISTRY_PATH, registrySource);
+      else if (current.toString('utf8') !== registrySource) tree.overwrite(REGISTRY_PATH, registrySource);
     }
     if (routed && routed.added) tree.overwrite(ROUTES_FILE, routesSource);
     else if (routed) {

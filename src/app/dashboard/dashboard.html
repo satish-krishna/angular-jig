@@ -8,6 +8,12 @@
     </a>
   </div>
 
+  @if (vm.loading()) {
+    <p hlmMuted>Loading...</p>
+  } @else if (vm.loadError(); as message) {
+    <hlm-field-error>{{ message }}</hlm-field-error>
+  }
+
   <!-- Stats grid -->
   <div class="dashboard__stats">
     <app-stat-tile

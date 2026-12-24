@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 // Wiring check: a public member that nothing renders.
 //
-// WHY THIS EXISTS. Two of the most expensive defects in the Hero Ops Console
+// WHY THIS EXISTS. Two of the most expensive defects in an earlier application
 // build were the same shape, and every automated instrument reported success
 // through both of them:
 //
-//   Task 4  `MissionsViewModel.startEdit` was defined and called from no
+//   Task 4  an entity ViewModel's `startEdit` was defined and called from no
 //           template. The Edit dialog opened onto an empty body and
-//           MissionService.update was unreachable from the UI. Four counters
+//           the service's update was unreachable from the UI. Four counters
 //           read zero, 25 tests passed, the boot check rendered the route.
 //
-//   Task 5  `ThreatsViewModel.startCreate` was defined and called from no
+//   Task 5  an entity ViewModel's `startCreate` was defined and called from no
 //           template. Opening Edit and dismissing it with Escape left a stale
 //           id in `editing`, so the next Create silently overwrote an
 //           unrelated record. Same clean board.

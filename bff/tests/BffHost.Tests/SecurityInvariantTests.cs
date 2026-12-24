@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using StrictBff.AspNetCore.Configuration;
 using StrictBff.AspNetCore.Sessions;
 using BffHost.Tests.TestInfrastructure;
+using static BffHost.Tests.TestInfrastructure.BffRequests;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -66,8 +67,8 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         using var client = factory.CreateHttpsClient();
 
         // Start two concurrent logins in two tabs -> distinct per-transaction cookie names!
-        using var loginTab1 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/missions"));
-        using var loginTab2 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/recruit"));
+        using var loginTab1 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/settings"));
+        using var loginTab2 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/account"));
 
         Assert.Equal(HttpStatusCode.Redirect, loginTab1.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, loginTab2.StatusCode);
@@ -89,12 +90,12 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             cookies: [$"{tx1.Name}={tx1.Value}", $"{tx2.Name}={tx2.Value}"]));
         Assert.Equal(HttpStatusCode.OK, complete1.StatusCode);
         AssertAllSetCookiesStrictlyHardened(complete1);
-        var authCookie1 = ExtractCookieValue(complete1, "__Host-bff_session");
+        var authCookie1 = ExtractCookieValue(complete1, "__Host-Http-bff_session");
 
         // Logout cookie is also strictly hardened
         using var logoutRes = await client.SendAsync(CreateUiPost(
             "/bff/logout",
-            cookies: [$"__Host-bff_session={authCookie1}"]));
+            cookies: [$"__Host-Http-bff_session={authCookie1}"]));
         Assert.Equal(HttpStatusCode.OK, logoutRes.StatusCode);
         AssertAllSetCookiesStrictlyHardened(logoutRes);
     }
@@ -168,8 +169,8 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
         }
 
-        // Duplicate __Host-bff_session cookie rejected before routing -> 400
-        using (var req = CreateUiGet("/bff/session", cookies: ["__Host-bff_session=one", "__Host-bff_session=two"]))
+        // Duplicate __Host-Http-bff_session cookie rejected before routing -> 400
+        using (var req = CreateUiGet("/bff/session", cookies: ["__Host-Http-bff_session=one", "__Host-Http-bff_session=two"]))
         {
             using var res = await client.SendAsync(req);
             Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
@@ -228,7 +229,12 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         goodScriptReq.Headers.Add("Sec-Fetch-Dest", "script");
         using var goodScriptRes = await client.SendAsync(goodScriptReq);
         Assert.Equal(HttpStatusCode.OK, goodScriptRes.StatusCode);
-        Assert.Contains("window.location.origin", await goodScriptRes.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var script = await goodScriptRes.Content.ReadAsStringAsync();
+        Assert.Contains("window.location.origin", script, StringComparison.Ordinal);
+        // The trampoline navigates to the resolved absolute URL. Rebuilding it from the pathname
+        // turns '/.//evil.example' into '//evil.example', which the browser reads as another host.
+        Assert.Contains("return resolved.href;", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("resolved.pathname", script, StringComparison.Ordinal);
 
         using var badScriptReq = new HttpRequestMessage(HttpMethod.Get, "/bff/callback.js");
         badScriptReq.Headers.Add("Sec-Fetch-Site", "cross-site");
@@ -247,64 +253,64 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         using var guestRes = await client.SendAsync(CreateUiPost("/bff/guest"));
         Assert.Equal(HttpStatusCode.Created, guestRes.StatusCode);
         var guestSessionDto = await guestRes.Content.ReadFromJsonAsync<SessionResponseDto>();
-        var oldGuestCookie = ExtractCookieValue(guestRes, "__Host-bff_session");
+        var oldGuestCookie = ExtractCookieValue(guestRes, "__Host-Http-bff_session");
 
         // 2. Start PKCE login while carrying Guest cookie
-        using var loginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/recruit", oldGuestCookie));
+        using var loginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/account", oldGuestCookie));
         var authorizeUri = loginRes.Headers.Location!;
         var tx = ExtractTxCookie(loginRes);
         var state = QueryHelpers.ParseQuery(authorizeUri.Query)["state"].ToString();
-        var code = factory.OidcHandler.IssueCodeForAuthorizeRedirect(authorizeUri, subject: "hero-sub-7", sid: "sid-7");
+        var code = factory.OidcHandler.IssueCodeForAuthorizeRedirect(authorizeUri, subject: "user-sub-7", sid: "sid-7");
 
         // Complete carrying BOTH matching tx cookie AND matching current guest cookie -> upgrade succeeds!
         using var completeRes = await client.SendAsync(CreateUiPost(
             "/bff/callback/complete",
             new CallbackCompleteRequest(code, state, null, null, InProcessOidcHandler.Issuer),
-            cookies: [$"{tx.Name}={tx.Value}", $"__Host-bff_session={oldGuestCookie}"]));
+            cookies: [$"{tx.Name}={tx.Value}", $"__Host-Http-bff_session={oldGuestCookie}"]));
         Assert.Equal(HttpStatusCode.OK, completeRes.StatusCode);
         AssertZeroTokenLeakage(await completeRes.Content.ReadAsStringAsync(), completeRes);
 
-        var authCookie1 = ExtractCookieValue(completeRes, "__Host-bff_session");
+        var authCookie1 = ExtractCookieValue(completeRes, "__Host-Http-bff_session");
         Assert.NotEqual(oldGuestCookie, authCookie1);
         var upgrade = Assert.Single(factory.UpgradeHandler.Upgrades);
         Assert.Equal(guestSessionDto!.GuestId, upgrade.GuestId);
-        Assert.Equal("hero-sub-7", upgrade.Subject);
+        Assert.Equal("user-sub-7", upgrade.Subject);
 
         // Old guest cookie is dead
-        using var staleRes = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={oldGuestCookie}"]));
+        using var staleRes = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={oldGuestCookie}"]));
         Assert.Equal("anonymous", (await staleRes.Content.ReadFromJsonAsync<SessionResponseDto>())?.Kind);
 
         // Authenticated user posting to /bff/guest gets 409 Conflict
-        using var downgradeRes = await client.SendAsync(CreateUiPost("/bff/guest", cookies: [$"__Host-bff_session={authCookie1}"]));
+        using var downgradeRes = await client.SendAsync(CreateUiPost("/bff/guest", cookies: [$"__Host-Http-bff_session={authCookie1}"]));
         Assert.Equal(HttpStatusCode.Conflict, downgradeRes.StatusCode);
 
         // 3. Re-login while already authenticated -> rotates sessionId, deletes authCookie1, ZERO cross-user merge
-        using var reloginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard", authCookie1));
+        using var reloginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview", authCookie1));
         var reloginUri = reloginRes.Headers.Location!;
         var reloginTx = ExtractTxCookie(reloginRes);
         var reloginState = QueryHelpers.ParseQuery(reloginUri.Query)["state"].ToString();
-        var reloginCode = factory.OidcHandler.IssueCodeForAuthorizeRedirect(reloginUri, subject: "hero-sub-8", sid: "sid-8");
+        var reloginCode = factory.OidcHandler.IssueCodeForAuthorizeRedirect(reloginUri, subject: "user-sub-8", sid: "sid-8");
 
         using var reloginComplete = await client.SendAsync(CreateUiPost(
             "/bff/callback/complete",
             new CallbackCompleteRequest(reloginCode, reloginState, null, null, InProcessOidcHandler.Issuer),
-            cookies: [$"{reloginTx.Name}={reloginTx.Value}", $"__Host-bff_session={authCookie1}"]));
+            cookies: [$"{reloginTx.Name}={reloginTx.Value}", $"__Host-Http-bff_session={authCookie1}"]));
         Assert.Equal(HttpStatusCode.OK, reloginComplete.StatusCode);
-        var authCookie2 = ExtractCookieValue(reloginComplete, "__Host-bff_session");
+        var authCookie2 = ExtractCookieValue(reloginComplete, "__Host-Http-bff_session");
         Assert.NotEqual(authCookie1, authCookie2);
         Assert.Single(factory.UpgradeHandler.Upgrades); // No merge occurred between user 7 and user 8
 
-        using var deadAuth1 = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={authCookie1}"]));
+        using var deadAuth1 = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={authCookie1}"]));
         Assert.Equal("anonymous", (await deadAuth1.Content.ReadFromJsonAsync<SessionResponseDto>())?.Kind);
 
         // 4. Guest upgrade skips merge if guest cookie changed/missing at completion time
         using var guest2Res = await client.SendAsync(CreateUiPost("/bff/guest"));
-        var guest2Cookie = ExtractCookieValue(guest2Res, "__Host-bff_session");
-        using var loginG2 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard", guest2Cookie));
+        var guest2Cookie = ExtractCookieValue(guest2Res, "__Host-Http-bff_session");
+        using var loginG2 = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview", guest2Cookie));
         var g2Uri = loginG2.Headers.Location!;
         var g2Tx = ExtractTxCookie(loginG2);
         var g2State = QueryHelpers.ParseQuery(g2Uri.Query)["state"].ToString();
-        var g2Code = factory.OidcHandler.IssueCodeForAuthorizeRedirect(g2Uri, subject: "hero-sub-9", sid: "sid-9");
+        var g2Code = factory.OidcHandler.IssueCodeForAuthorizeRedirect(g2Uri, subject: "user-sub-9", sid: "sid-9");
 
         // Omit guest2Cookie on completion -> login succeeds, merge skipped!
         using var g2Complete = await client.SendAsync(CreateUiPost(
@@ -312,9 +318,9 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             new CallbackCompleteRequest(g2Code, g2State, null, null, InProcessOidcHandler.Issuer),
             cookies: [$"{g2Tx.Name}={g2Tx.Value}"]));
         Assert.Equal(HttpStatusCode.OK, g2Complete.StatusCode);
-        var g2AuthCookie = ExtractCookieValue(g2Complete, "__Host-bff_session");
+        var g2AuthCookie = ExtractCookieValue(g2Complete, "__Host-Http-bff_session");
 
-        using var g2Session = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={g2AuthCookie}"]));
+        using var g2Session = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={g2AuthCookie}"]));
         var g2Dto = await g2Session.Content.ReadFromJsonAsync<SessionResponseDto>();
         Assert.Equal("skipped_cookie_mismatch", g2Dto?.GuestUpgradeStatus);
         Assert.Single(factory.UpgradeHandler.Upgrades); // Still only the first valid upgrade!
@@ -349,7 +355,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         Assert.Contains("invalid_or_expired_state", await replayAttempt.Content.ReadAsStringAsync(), StringComparison.Ordinal);
 
         // 3. RFC 9207 issuer mismatch rejected
-        using var loginIss = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
+        using var loginIss = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview"));
         var issUri = loginIss.Headers.Location!;
         var issTx = ExtractTxCookie(loginIss);
         var issState = QueryHelpers.ParseQuery(issUri.Query)["state"].ToString();
@@ -380,7 +386,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         Assert.Equal("/", SessionLifecycleService.NormalizeLocalReturnUrl("/%5Cevil.example"));
         Assert.Equal("/", SessionLifecycleService.NormalizeLocalReturnUrl("/ok%0Ainjected"));
         Assert.Equal("/", SessionLifecycleService.NormalizeLocalReturnUrl("/ok%09tab"));
-        Assert.Equal("/missions?filter=active", SessionLifecycleService.NormalizeLocalReturnUrl("/missions?filter=active"));
+        Assert.Equal("/settings?filter=active", SessionLifecycleService.NormalizeLocalReturnUrl("/settings?filter=active"));
     }
 
     [Fact]
@@ -395,7 +401,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         factory.Clock.Advance(TimeSpan.FromSeconds(80));
 
         var tasks = Enumerable.Range(0, 10)
-            .Select(_ => client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={authCookie}"])))
+            .Select(_ => client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={authCookie}"])))
             .ToArray();
 
         var responses = await Task.WhenAll(tasks);
@@ -417,20 +423,20 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         factory.OidcHandler.FailNextRefresh = true;
         factory.Clock.Advance(TimeSpan.FromSeconds(80));
 
-        using var expiredRes = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-bff_session={authCookie}"]));
+        using var expiredRes = await client.SendAsync(CreateUiGet("/api/ops/profile", cookies: [$"__Host-Http-bff_session={authCookie}"]));
         Assert.Equal(HttpStatusCode.Unauthorized, expiredRes.StatusCode);
         Assert.Contains("session_expired", await expiredRes.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         AssertAllSetCookiesStrictlyHardened(expiredRes);
     }
 
     [Fact]
-    public async Task DownstreamProxy_EnforcesBidirectionalHygiene_StripsOutboundSetCookie_ForwardsSignedJwtOnly()
+    public async Task DownstreamProxy_EnforcesBidirectionalHygiene_StripsOutboundSetCookie_ForwardsIdpTokensOnly()
     {
         using var factory = new BffTestAppFactory(_downstream.BaseUrl, GuestSessionMode.Lazy, autoCreateOnApiWrite: true);
         using var client = factory.CreateHttpsClient();
 
-        // 1. Lazy AutoCreateOnApiWrite mints guest session, forwards signed Guest JWT (NO X-Bff-Guest-Id), strips Forwarded & outbound rogue Set-Cookie
-        using var guestWriteReq = CreateUiPost("/api/guest/notes", new { text = "guest note" });
+        // 1. Lazy AutoCreateOnApiWrite mints guest session, forwards the BFF's client-credentials token (NO X-Bff-Guest-Id), strips Forwarded & outbound rogue Set-Cookie
+        using var guestWriteReq = CreateUiPost("/api/guest/actions", new { text = "guest note" });
         guestWriteReq.Headers.TryAddWithoutValidation("Authorization", "Bearer spoofed_token");
         guestWriteReq.Headers.TryAddWithoutValidation("X-Bff-Session-Kind", "authenticated");
         guestWriteReq.Headers.TryAddWithoutValidation("X-Guest-Spoofed", "evil");
@@ -444,7 +450,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         // Downstream's rogue Set-Cookie ("planted_by_downstream") MUST have been stripped!
         var emittedCookies = guestWriteRes.Headers.GetValues("Set-Cookie").ToList();
         Assert.DoesNotContain(emittedCookies, c => c.Contains("planted_by_downstream", StringComparison.Ordinal));
-        var guestCookie = ExtractCookieValue(guestWriteRes, "__Host-bff_session");
+        var guestCookie = ExtractCookieValue(guestWriteRes, "__Host-Http-bff_session");
 
         var echo = await guestWriteRes.Content.ReadFromJsonAsync<JsonElement>();
         Assert.False(echo.GetProperty("hasCookie").GetBoolean());
@@ -452,15 +458,15 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         Assert.False(echo.GetProperty("hasGuestIdHeader").GetBoolean()); // No unsigned X-Bff-Guest-Id header!
         Assert.False(echo.GetProperty("hasForwardedHeader").GetBoolean()); // Forwarded stripped!
         Assert.Equal("guest", echo.GetProperty("sessionKind").GetString());
-        Assert.StartsWith("Bearer eyJ", echo.GetProperty("authorization").GetString());
+        Assert.StartsWith("Bearer app_token_", echo.GetProperty("authorization").GetString());
 
         // 2. Guest calling AuthenticatedOnly route gets 401 JSON
-        using var adminRes = await client.SendAsync(CreateUiGet("/api/admin/secrets", cookies: [$"__Host-bff_session={guestCookie}"]));
+        using var adminRes = await client.SendAsync(CreateUiGet("/api/admin/secrets", cookies: [$"__Host-Http-bff_session={guestCookie}"]));
         Assert.Equal(HttpStatusCode.Unauthorized, adminRes.StatusCode);
 
         // 3. Authenticated user calling /api/ops/assets gets signed IdP JWT with user claims, and rogue Set-Cookie is stripped!
         var authCookie = await PerformLoginAsync(factory, client, subject: "asset-owner-99", sid: "sid-99");
-        using var authAssetReq = CreateUiGet("/api/ops/assets", cookies: [$"__Host-bff_session={authCookie}"]);
+        using var authAssetReq = CreateUiGet("/api/ops/assets", cookies: [$"__Host-Http-bff_session={authCookie}"]);
         using var authAssetRes = await client.SendAsync(authAssetReq);
         Assert.Equal(HttpStatusCode.OK, authAssetRes.StatusCode);
         Assert.False(authAssetRes.Headers.Contains("Set-Cookie")); // Downstream Set-Cookie completely stripped
@@ -486,7 +492,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
 
         // 1. Interactive logout: NO id_token_hint in endSessionUrl; includes logout_hint
         var authCookie1 = await PerformLoginAsync(factory, client, subject: "sub-logout-1", sid: "sid-logout-1");
-        using var logoutRes = await client.SendAsync(CreateUiPost("/bff/logout", cookies: [$"__Host-bff_session={authCookie1}"]));
+        using var logoutRes = await client.SendAsync(CreateUiPost("/bff/logout", cookies: [$"__Host-Http-bff_session={authCookie1}"]));
         Assert.Equal(HttpStatusCode.OK, logoutRes.StatusCode);
         var logoutDto = await logoutRes.Content.ReadFromJsonAsync<LogoutResponse>();
         Assert.NotNull(logoutDto?.EndSessionUrl);
@@ -520,7 +526,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         }));
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, hugeBc.StatusCode);
 
-        using var afterBc = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={authCookie2}"]));
+        using var afterBc = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={authCookie2}"]));
         Assert.Equal("anonymous", (await afterBc.Content.ReadFromJsonAsync<SessionResponseDto>())?.Kind);
     }
 
@@ -538,12 +544,12 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         // Untouched guest #1 expires after 30 minutes
         using var g1 = await client.SendAsync(CreateUiPost("/bff/guest"));
         Assert.Equal(HttpStatusCode.Created, g1.StatusCode);
-        var g1Cookie = ExtractCookieValue(g1, "__Host-bff_session");
+        var g1Cookie = ExtractCookieValue(g1, "__Host-Http-bff_session");
 
         // Guest #2 performs a write -> promotes to 24h sliding window
-        using var g2Write = await client.SendAsync(CreateUiPost("/api/guest/notes", new { text = "keep me" }));
+        using var g2Write = await client.SendAsync(CreateUiPost("/api/guest/actions", new { text = "keep me" }));
         Assert.Equal(HttpStatusCode.OK, g2Write.StatusCode);
-        var g2Cookie = ExtractCookieValue(g2Write, "__Host-bff_session");
+        var g2Cookie = ExtractCookieValue(g2Write, "__Host-Http-bff_session");
 
         // Cap reached (2 live guests) -> 3rd guest rejected with 429
         using var g3 = await client.SendAsync(CreateUiPost("/bff/guest"));
@@ -552,10 +558,10 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         // Advance clock by 35 minutes: untouched guest #1 expired, written guest #2 still alive!
         factory.Clock.Advance(TimeSpan.FromMinutes(35));
 
-        using var g1After = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={g1Cookie}"]));
+        using var g1After = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={g1Cookie}"]));
         Assert.Equal("anonymous", (await g1After.Content.ReadFromJsonAsync<SessionResponseDto>())?.Kind);
 
-        using var g2After = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={g2Cookie}"]));
+        using var g2After = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={g2Cookie}"]));
         Assert.Equal("guest", (await g2After.Content.ReadFromJsonAsync<SessionResponseDto>())?.Kind);
 
         // Pending auth transaction cap (2 max) -> 3rd login start rejected with 429
@@ -585,7 +591,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             using var client = factory.CreateHttpsClient();
 
             using var res1 = await client.GetAsync("/");
-            using var res2 = await client.GetAsync("/missions");
+            using var res2 = await client.GetAsync("/settings");
 
             Assert.Equal(HttpStatusCode.OK, res1.StatusCode);
             Assert.Equal(HttpStatusCode.OK, res2.StatusCode);
@@ -639,7 +645,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
                 receivedCookie = true;
             }
 
-            ctx.Response.Headers.Append("Set-Cookie", "__Host-bff_session=planted_by_dev_server; Path=/; Secure; HttpOnly; SameSite=Strict");
+            ctx.Response.Headers.Append("Set-Cookie", "__Host-Http-bff_session=planted_by_dev_server; Path=/; Secure; HttpOnly; SameSite=Strict");
             ctx.Response.Headers.ETag = "\"dev-etag\"";
             return Microsoft.AspNetCore.Http.Results.Content(
                 "<!doctype html><html><head><style>body{}</style></head><body><app-root></app-root><script src=\"/main.js\" type=\"module\"></script></body></html>",
@@ -657,12 +663,12 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             using var factory = new BffTestAppFactory(_downstream.BaseUrl, spaDevServerUrl: devBaseUrl);
             using var client = factory.CreateHttpsClient();
 
-            using var req1 = new HttpRequestMessage(HttpMethod.Get, "/dashboard");
+            using var req1 = new HttpRequestMessage(HttpMethod.Get, "/overview");
             req1.Headers.Add("Accept", "text/html");
-            req1.Headers.Add("Cookie", "__Host-bff_session=secret_session_value");
+            req1.Headers.Add("Cookie", "__Host-Http-bff_session=secret_session_value");
             using var res1 = await client.SendAsync(req1);
 
-            using var req2 = new HttpRequestMessage(HttpMethod.Get, "/roster");
+            using var req2 = new HttpRequestMessage(HttpMethod.Get, "/reports");
             req2.Headers.Add("Accept", "text/html");
             using var res2 = await client.SendAsync(req2);
 
@@ -723,8 +729,8 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
 
         var sessionA = await PerformLoginAsync(factory, client, subject: "user-a", sid: "sid-a");
         var sessionB = await PerformLoginAsync(factory, client, subject: "user-b", sid: "sid-b");
-        string[] cookieA = [$"__Host-bff_session={sessionA}"];
-        string[] cookieB = [$"__Host-bff_session={sessionB}"];
+        string[] cookieA = [$"__Host-Http-bff_session={sessionA}"];
+        string[] cookieB = [$"__Host-Http-bff_session={sessionB}"];
 
         // 2. Unlisted keys are rejected with 403; server-only namespace is completely invisible to HTTP endpoints.
         using var unlistedWrite = await client.SendAsync(CreateUiPut(
@@ -855,7 +861,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             });
         using var unlistedClient = unlistedFactory.CreateHttpsClient();
         var lockedSession = await PerformLoginAsync(unlistedFactory, unlistedClient, subject: "user-locked", sid: "sid-locked");
-        string[] lockedCookie = [$"__Host-bff_session={lockedSession}"];
+        string[] lockedCookie = [$"__Host-Http-bff_session={lockedSession}"];
 
         using var defaultPolicyWrite = await unlistedClient.SendAsync(CreateUiPut(
             "/bff/session/items/tx.any-name",
@@ -879,12 +885,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         // 1. Custom non-/api YARP route (/graphql) gets full CSRF + Fetch Metadata + path normalization + AuthenticatedOnly.
         using (var customRouteFactory = new BffTestAppFactory(
             _downstream.BaseUrl,
-            extraConfig: new Dictionary<string, string?>
-            {
-                ["Bff:ApiRoutes:0:RouteId"] = "graphql",
-                ["Bff:ApiRoutes:0:Path"] = "/graphql/{**catch-all}",
-                ["Bff:ApiRoutes:0:Policy"] = "AuthenticatedOnly",
-            }))
+            apiRoutes: [new TestApiRoute("graphql", "/graphql/query", ["POST"], "AuthenticatedOnly")]))
         {
             using var customClient = customRouteFactory.CreateHttpsClient();
 
@@ -905,7 +906,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             Assert.Equal(StatusCodes.Status400BadRequest, badPathCtx.Response.StatusCode);
         }
 
-        // 2. GuestAutoCreate on POST /api/guest/notes enforces GuestCreationRateLimiter, and per-IP login cap returns 429.
+        // 2. GuestAutoCreate on POST /api/guest/actions enforces GuestCreationRateLimiter, and per-IP login cap returns 429.
         using (var rateFactory = new BffTestAppFactory(
             _downstream.BaseUrl,
             extraConfig: new Dictionary<string, string?>
@@ -916,16 +917,16 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         {
             using var rateClient = rateFactory.CreateHttpsClient();
 
-            using var g1 = await rateClient.SendAsync(CreateUiPost("/api/guest/notes", new { text = "1" }));
-            using var g2 = await rateClient.SendAsync(CreateUiPost("/api/guest/notes", new { text = "2" }));
-            using var g3 = await rateClient.SendAsync(CreateUiPost("/api/guest/notes", new { text = "3" }));
+            using var g1 = await rateClient.SendAsync(CreateUiPost("/api/guest/actions", new { text = "1" }));
+            using var g2 = await rateClient.SendAsync(CreateUiPost("/api/guest/actions", new { text = "2" }));
+            using var g3 = await rateClient.SendAsync(CreateUiPost("/api/guest/actions", new { text = "3" }));
             Assert.Equal(HttpStatusCode.OK, g1.StatusCode);
             Assert.Equal(HttpStatusCode.OK, g2.StatusCode);
             Assert.Equal(HttpStatusCode.TooManyRequests, g3.StatusCode);
 
-            using var l1 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
-            using var l2 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
-            using var l3 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
+            using var l1 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview"));
+            using var l2 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview"));
+            using var l3 = await rateClient.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/overview"));
             Assert.Equal(HttpStatusCode.Found, l1.StatusCode);
             Assert.Equal(HttpStatusCode.Found, l2.StatusCode);
             Assert.Equal(HttpStatusCode.TooManyRequests, l3.StatusCode);
@@ -952,7 +953,7 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
         Assert.Equal("corrupted-unreadable-ciphertext", afterAtomic.EncryptedTokens);
 
         // Corrupted EncryptedTokens yields 401 session_expired (not 500) and clears the session.
-        using var corruptedApiRes = await client.SendAsync(CreateUiGet("/api/admin/secrets", cookies: [$"__Host-bff_session={sessionCookie}"]));
+        using var corruptedApiRes = await client.SendAsync(CreateUiGet("/api/admin/secrets", cookies: [$"__Host-Http-bff_session={sessionCookie}"]));
         Assert.Equal(HttpStatusCode.Unauthorized, corruptedApiRes.StatusCode);
         Assert.Null(await store.GetAsync(sessionHash, CancellationToken.None));
 
@@ -970,186 +971,8 @@ public sealed class SecurityInvariantTests : IAsyncLifetime
             new FormUrlEncodedContent(new Dictionary<string, string> { ["logout_token"] = sidOnlyToken }));
         Assert.Equal(HttpStatusCode.OK, sidOnlyRes.StatusCode);
 
-        using var afterSidLogout = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-bff_session={sidSession}"]));
+        using var afterSidLogout = await client.SendAsync(CreateUiGet("/bff/session", cookies: [$"__Host-Http-bff_session={sidSession}"]));
         var afterSidBody = await afterSidLogout.Content.ReadFromJsonAsync<SessionResponseDto>();
         Assert.Equal("anonymous", afterSidBody?.Kind);
-    }
-
-    private static HttpRequestMessage CreateUiPut(string path, object body, IEnumerable<string>? cookies = null)
-    {
-        var req = new HttpRequestMessage(HttpMethod.Put, path);
-        req.Headers.Add("X-CSRF", "1");
-        req.Headers.Add("Origin", "https://app.test");
-        req.Headers.Add("Sec-Fetch-Site", "same-origin");
-        req.Headers.Add("Sec-Fetch-Mode", "cors");
-        req.Headers.Add("Sec-Fetch-Dest", "empty");
-        req.Content = JsonContent.Create(body);
-        if (cookies is not null)
-        {
-            req.Headers.Add("Cookie", string.Join("; ", cookies));
-        }
-
-        return req;
-    }
-
-    private static HttpRequestMessage CreateUiDelete(string path, IEnumerable<string>? cookies = null)
-    {
-        var req = new HttpRequestMessage(HttpMethod.Delete, path);
-        req.Headers.Add("X-CSRF", "1");
-        req.Headers.Add("Origin", "https://app.test");
-        req.Headers.Add("Sec-Fetch-Site", "same-origin");
-        req.Headers.Add("Sec-Fetch-Mode", "cors");
-        req.Headers.Add("Sec-Fetch-Dest", "empty");
-        if (cookies is not null)
-        {
-            req.Headers.Add("Cookie", string.Join("; ", cookies));
-        }
-
-        return req;
-    }
-
-    private static async Task<string> PerformLoginAsync(
-        BffTestAppFactory factory,
-        HttpClient client,
-        string subject = "user-42",
-        string sid = "idp-sid-1")
-    {
-        using var loginRes = await client.SendAsync(CreateLoginNavigation("/bff/login?returnUrl=/dashboard"));
-        var authorizeUri = loginRes.Headers.Location!;
-        var state = QueryHelpers.ParseQuery(authorizeUri.Query)["state"].ToString();
-        var tx = ExtractTxCookie(loginRes);
-        var code = factory.OidcHandler.IssueCodeForAuthorizeRedirect(authorizeUri, subject: subject, sid: sid);
-
-        using var completeRes = await client.SendAsync(CreateUiPost(
-            "/bff/callback/complete",
-            new CallbackCompleteRequest(code, state, null, null, InProcessOidcHandler.Issuer),
-            cookies: [$"{tx.Name}={tx.Value}"]));
-        Assert.Equal(HttpStatusCode.OK, completeRes.StatusCode);
-        return ExtractCookieValue(completeRes, "__Host-bff_session");
-    }
-
-    private static HttpRequestMessage CreateUiGet(string path, IEnumerable<string>? cookies = null)
-    {
-        var req = new HttpRequestMessage(HttpMethod.Get, path);
-        req.Headers.Add("X-CSRF", "1");
-        req.Headers.Add("Sec-Fetch-Site", "same-origin");
-        req.Headers.Add("Sec-Fetch-Mode", "cors");
-        req.Headers.Add("Sec-Fetch-Dest", "empty");
-        if (cookies is not null)
-        {
-            req.Headers.Add("Cookie", string.Join("; ", cookies));
-        }
-
-        return req;
-    }
-
-    private static HttpRequestMessage CreateUiPost(string path, object? body = null, IEnumerable<string>? cookies = null)
-    {
-        var req = new HttpRequestMessage(HttpMethod.Post, path);
-        req.Headers.Add("X-CSRF", "1");
-        req.Headers.Add("Origin", "https://app.test");
-        req.Headers.Add("Sec-Fetch-Site", "same-origin");
-        req.Headers.Add("Sec-Fetch-Mode", "cors");
-        req.Headers.Add("Sec-Fetch-Dest", "empty");
-        if (body is not null)
-        {
-            req.Content = JsonContent.Create(body);
-        }
-
-        if (cookies is not null)
-        {
-            req.Headers.Add("Cookie", string.Join("; ", cookies));
-        }
-
-        return req;
-    }
-
-    private static HttpRequestMessage CreateLoginNavigation(string path, string? sessionCookie = null)
-    {
-        var req = new HttpRequestMessage(HttpMethod.Get, path);
-        req.Headers.Add("Sec-Fetch-Site", "same-origin");
-        req.Headers.Add("Sec-Fetch-Mode", "navigate");
-        req.Headers.Add("Sec-Fetch-Dest", "document");
-        if (!string.IsNullOrEmpty(sessionCookie))
-        {
-            req.Headers.Add("Cookie", $"__Host-bff_session={sessionCookie}");
-        }
-
-        return req;
-    }
-
-    private static (string Name, string Value) ExtractTxCookie(HttpResponseMessage response)
-    {
-        Assert.True(response.Headers.TryGetValues("Set-Cookie", out var setCookies));
-        var match = setCookies.First(c => c.StartsWith("__Host-bff_tx_", StringComparison.Ordinal));
-        var pair = match.Split(';', 2)[0];
-        var eq = pair.IndexOf('=');
-        return (pair[..eq], pair[(eq + 1)..]);
-    }
-
-    private static string ExtractCookieValue(HttpResponseMessage response, string cookieName)
-    {
-        Assert.True(response.Headers.TryGetValues("Set-Cookie", out var setCookies));
-        var prefix = $"{cookieName}=";
-        var match = setCookies.First(c => c.StartsWith(prefix, StringComparison.Ordinal));
-        return match[prefix.Length..].Split(';', 2)[0];
-    }
-
-    private static void AssertAllSetCookiesStrictlyHardened(HttpResponseMessage response)
-    {
-        Assert.True(response.Headers.TryGetValues("Set-Cookie", out var setCookies));
-        foreach (var raw in setCookies)
-        {
-            Assert.StartsWith("__Host-", raw, StringComparison.Ordinal);
-            var lower = raw.ToLowerInvariant();
-            Assert.Contains("httponly", lower);
-            Assert.Contains("secure", lower);
-            Assert.Contains("samesite=strict", lower);
-            Assert.Contains("path=/", lower);
-            Assert.DoesNotContain("domain=", lower);
-            Assert.DoesNotContain("samesite=lax", lower);
-            Assert.DoesNotContain("samesite=none", lower);
-        }
-    }
-
-    private static void AssertSecurityHeaders(HttpResponseMessage response, bool isCallback, bool isApiOrBff)
-    {
-        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
-        Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
-        Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
-        Assert.Contains("max-age=31536000", response.Headers.GetValues("Strict-Transport-Security").Single(), StringComparison.Ordinal);
-        var csp = response.Headers.GetValues("Content-Security-Policy").Single();
-        Assert.Contains("frame-ancestors 'none'", csp, StringComparison.Ordinal);
-        Assert.DoesNotContain("unsafe-eval", csp, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotMatch(@"(default-src|script-src|script-src-elem|script-src-attr|style-src-elem)[^;]*unsafe-inline", csp);
-
-        if (isCallback)
-        {
-            Assert.Equal("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
-            Assert.DoesNotContain("unsafe-inline", csp, StringComparison.OrdinalIgnoreCase);
-        }
-
-        if (isApiOrBff)
-        {
-            Assert.Contains("no-store", response.Headers.CacheControl?.ToString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
-        }
-    }
-
-    private static void AssertZeroTokenLeakage(string body, HttpResponseMessage response)
-    {
-        Assert.DoesNotContain("user_access_token_", body, StringComparison.Ordinal);
-        Assert.DoesNotContain("user_refresh_token_", body, StringComparison.Ordinal);
-        Assert.DoesNotContain("refreshed_access_token_", body, StringComparison.Ordinal);
-        Assert.DoesNotContain("accessToken", body, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("refreshToken", body, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("idToken", body, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("codeVerifier", body, StringComparison.OrdinalIgnoreCase);
-
-        foreach (var header in response.Headers)
-        {
-            var joined = string.Join(',', header.Value);
-            Assert.DoesNotContain("user_access_token_", joined, StringComparison.Ordinal);
-            Assert.DoesNotContain("user_refresh_token_", joined, StringComparison.Ordinal);
-        }
     }
 }

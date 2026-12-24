@@ -3,7 +3,16 @@
   <div class="recruit__form">
     <hlm-card>
       <div hlmCardContent>
-        <app-hero-form [initialValue]="vm.newHeroTemplate" submitLabel="Recruit" (saveHero)="vm.createHero($event)" (cancel)="vm.cancel()" />
+        <app-hero-form
+          [initialValue]="vm.newHeroTemplate"
+          [saving]="vm.saving()"
+          submitLabel="Recruit"
+          (saveHero)="vm.createHero($event)"
+          (cancel)="vm.cancel()"
+        />
+        @if (vm.error(); as message) {
+          <hlm-field-error>{{ message }}</hlm-field-error>
+        }
       </div>
     </hlm-card>
   </div>

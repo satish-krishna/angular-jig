@@ -639,14 +639,39 @@ public sealed class DataProtectionTokenProtector(IDataProtectionProvider provide
     }
 }
 
+/// <summary>
+/// Carries the guest's session items (client and server namespaces) into the new authenticated
+/// session, so what a guest saved survives sign-in. The authenticated session is brand new at this
+/// point, so the copy cannot overwrite anything or exceed the per-session key cap.
+/// </summary>
 public sealed class DefaultGuestUpgradeHandler(ILogger<DefaultGuestUpgradeHandler> logger) : IGuestUpgradeHandler
 {
-    public Task OnUpgradeAsync(BffSession guestSession, BffSession authenticatedSession, CancellationToken ct)
+    public Task<BffSession> OnUpgradeAsync(BffSession guestSession, BffSession authenticatedSession, CancellationToken ct)
     {
+        var upgraded = authenticatedSession with
+        {
+            ClientItems = Merge(authenticatedSession.SafeClientItems, guestSession.SafeClientItems),
+            ServerItems = Merge(authenticatedSession.SafeServerItems, guestSession.SafeServerItems),
+        };
+
         logger.LogInformation(
-            "Upgraded guest session {GuestId} into authenticated subject {Subject}",
+            "Upgraded guest session {GuestId} into authenticated subject {Subject}, carrying {ItemCount} session items",
             guestSession.GuestId,
-            authenticatedSession.User?.Subject);
-        return Task.CompletedTask;
+            authenticatedSession.User?.Subject,
+            guestSession.SafeClientItems.Count + guestSession.SafeServerItems.Count);
+        return Task.FromResult(upgraded);
+    }
+
+    private static Dictionary<string, SessionItemEntry> Merge(
+        IReadOnlyDictionary<string, SessionItemEntry> target,
+        IReadOnlyDictionary<string, SessionItemEntry> source)
+    {
+        var merged = new Dictionary<string, SessionItemEntry>(target, StringComparer.Ordinal);
+        foreach (var (key, entry) in source)
+        {
+            merged.TryAdd(key, entry);
+        }
+
+        return merged;
     }
 }

@@ -22,11 +22,6 @@ describe('SettingsViewModel', () => {
     expect(vm.theme()).toBe('dark');
   });
 
-  it('writes the roster sort through to the service', () => {
-    vm.setRosterSort('name');
-    expect(TestBed.inject(PreferencesService).rosterSort()).toBe('name');
-  });
-
   it('writes compact tables through to the service', () => {
     vm.setCompactTables(true);
     expect(TestBed.inject(PreferencesService).compactTables()).toBe(true);

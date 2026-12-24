@@ -90,9 +90,9 @@ function form(ctx) {
   if (hasEnum) out.push("import type { FormFieldMeta } from '../../forms/form-field-meta';");
   out.push(
     "import { formMeta } from '../../forms/zod-meta';",
-    `import { ${entity}Schema, type ${modelType} } from '../../${entityKebab}/${entityKebab}.schema';`,
+    `import { ${entity}WriteSchema, type ${modelType} } from '../../${entityKebab}/${entityKebab}.schema';`,
     '',
-    `const meta = formMeta(${entity}Schema);`,
+    `const meta = formMeta(${entity}WriteSchema);`,
   );
   for (const f of formFields.filter((x) => x.type === 'enum')) {
     out.push(`const ${constantFromCamel(f.name)}_OPTIONS: NonNullable<FormFieldMeta['options']> = meta['${f.name}'].options ?? [];`);
@@ -132,6 +132,8 @@ function form(ctx) {
   }
   out.push(
     "  readonly submitLabel = input('Save');",
+    '  /** True while the caller is saving: the submit button is disabled so a second click cannot send a second request. */',
+    '  readonly saving = input(false);',
     `  readonly save${Entity} = output<${modelType}>();`,
     '  readonly cancel = output<void>();',
     '',
@@ -147,7 +149,7 @@ function form(ctx) {
     '  // The zod schema is the only validator: shape, rules, and labels all come from it.',
     `  protected readonly ${formVar} = form(`,
     '    this.model,',
-    `    (path) => validateStandardSchema(path, ${entity}Schema),`,
+    `    (path) => validateStandardSchema(path, ${entity}WriteSchema),`,
     '    {',
     '      submission: {',
     '        action: async (field) => {',
@@ -192,7 +194,7 @@ function formTemplate(ctx) {
   out.push(
     '',
     '    <hlm-field orientation="horizontal">',
-    '      <button hlmBtn type="submit">{{ submitLabel() }}</button>',
+    '      <button hlmBtn type="submit" [disabled]="saving()">{{ submitLabel() }}</button>',
     '      <button hlmBtn type="button" variant="outline" (click)="cancel.emit()">Cancel</button>',
     '    </hlm-field>',
     '  </hlm-field-group>',

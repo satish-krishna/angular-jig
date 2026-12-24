@@ -116,12 +116,12 @@ process.stderr.write(
     `name must match the installed vocabulary in that exact form (attribute vs. element), and an ` +
     `overlay needs its title part. The documented shape:\n` +
     `  Good: <button hlmBtn variant="ghost">Save</button>   <input hlmInput />   ` +
-    `<button hlmSidebarMenuButton>Roster</button>   <select> -> <hlm-select>   ` +
+    `<button hlmSidebarMenuButton>Reports</button>   <select> -> <hlm-select>   ` +
     `<ng-icon name="lucideTrash2" />   <hlm-avatar>...</hlm-avatar>   ` +
-    `<hlm-dialog-content><h2 hlmDialogTitle>Retire hero?</h2>...</hlm-dialog-content>\n` +
+    `<hlm-dialog-content><h2 hlmDialogTitle>Retire item?</h2>...</hlm-dialog-content>\n` +
     `  Bad:  <button>Save</button>   <button hlmBtn class="bg-blue-600">   <div style="padding:8px">   ` +
     `<div hlmAvatar>...</div> (hlmAvatar is the element <hlm-avatar>, not an attribute)   ` +
-    `<hlm-dialog-content><h2 class="font-semibold">Retire hero?</h2>...</hlm-dialog-content> ` +
+    `<hlm-dialog-content><h2 class="font-semibold">Retire item?</h2>...</hlm-dialog-content> ` +
     `(no hlmDialogTitle)   ` +
     `<select>   <svg viewBox="0 0 24 24">...</svg>\n` +
     `Fix the above before continuing. eslint-disable has no effect here.\n`,

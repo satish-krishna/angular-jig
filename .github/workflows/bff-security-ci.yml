@@ -97,9 +97,10 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Build BffHost (Release) for CSP nonce browser gate
+      # The browser gates start the real stack (DevIdp, AppApi, BffHost), so all three need Release binaries.
+      - name: Build the stack (Release) for the browser gates
         working-directory: bff
-        run: dotnet build src/BffHost/BffHost.csproj --configuration Release
+        run: dotnet build BffHost.sln --configuration Release
 
       - name: Browser gates (boot, interaction, responsive, strict CSP nonces)
         run: |

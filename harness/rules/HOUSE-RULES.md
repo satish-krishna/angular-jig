@@ -138,8 +138,8 @@ Read the house-style skill's icons section for the full example.
 
 Every `hlm-dialog-content` or `hlm-sheet-content` needs a title element inside it. If the design hides the title, keep it present with `class="sr-only"` rather than removing it.
 
-    Good: <hlm-dialog-content><h2 hlmDialogTitle>Retire hero?</h2>...</hlm-dialog-content>
-    Bad:  <hlm-dialog-content><h2 class="font-semibold">Retire hero?</h2>...</hlm-dialog-content>
+    Good: <hlm-dialog-content><h2 hlmDialogTitle>Retire item?</h2>...</hlm-dialog-content>
+    Bad:  <hlm-dialog-content><h2 class="font-semibold">Retire item?</h2>...</hlm-dialog-content>
 
 ### no-nested-flex-grid
 

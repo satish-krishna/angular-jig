@@ -5,8 +5,9 @@ import { StatTile } from '../ui/stat-tile/stat-tile';
 import { HeroCard } from '../ui/hero-card/hero-card';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmCardImports } from '@spartan-ng/helm/card';
+import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmIconImports } from '@spartan-ng/helm/icon';
-import { HlmH1, HlmH4, HlmSmall } from '@spartan-ng/helm/typography';
+import { HlmH1, HlmH4, HlmMuted, HlmSmall } from '@spartan-ng/helm/typography';
 import { DashboardViewModel } from './dashboard.view-model';
 
 @Component({
@@ -19,9 +20,11 @@ import { DashboardViewModel } from './dashboard.view-model';
     HeroCard,
     HlmButtonImports,
     HlmCardImports,
+    HlmFieldImports,
     HlmIconImports,
     HlmH1,
     HlmH4,
+    HlmMuted,
     HlmSmall,
   ],
   templateUrl: './dashboard.html',

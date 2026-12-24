@@ -1,12 +1,17 @@
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serveStatic, launchChromium, visitBreakpoint } from '../playwright/serve-and-visit.mjs';
+import { launchChromium, visitBreakpoint } from '../playwright/serve-and-visit.mjs';
+import { withStack, discoverRoutes, signIn } from '../../bff/scripts/lib/stack.mjs';
 import { formatCorrectiveMessage } from './responsive-guidance.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(here, '..', '..');
 const DIST = join(ROOT, 'dist', 'angular-jig', 'browser');
+
+// Angular renders the routed component's host element right after the router outlet, so this finds
+// the screen's own content and leaves the app shell (sidebar, topbar) out of the measurement.
+export const DEFAULT_ANCHOR = 'router-outlet + *';
 
 // Independent in-page check. Distinct code from the auditor's inPageMeasure.
 function pageCheck({ tol, anchorSelector }) {
@@ -66,12 +71,12 @@ function pageCheck({ tol, anchorSelector }) {
   return fails;
 }
 
-export async function assertResponsive({ origin, route, breakpoints = [375, 768, 1280], tolerancePx = 1, anchorSelector = 'app-hero-detail', browser: given }) {
+export async function assertResponsive({ origin, route, breakpoints = [375, 768, 1280], tolerancePx = 1, anchorSelector = DEFAULT_ANCHOR, browser: given, authenticate }) {
   const browser = given ?? (await launchChromium());
   const failures = [];
   try {
     for (const bp of breakpoints) {
-      const { page, context } = await visitBreakpoint(browser, `${origin}/${route}`, bp);
+      const { page, context } = await visitBreakpoint(browser, `${origin}/${route}`, bp, { authenticate });
       const fails = await page.evaluate(pageCheck, { tol: tolerancePx, anchorSelector });
       for (const f of fails) failures.push({ breakpoint: bp, ...f });
       await context.close();
@@ -84,22 +89,39 @@ export async function assertResponsive({ origin, route, breakpoints = [375, 768,
 
 function parseCliArgs(argv) {
   const get = (f, d) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : d; };
-  return { anchor: get('--anchor', 'app-hero-detail') };
+  return { anchor: get('--anchor', DEFAULT_ANCHOR) };
+}
+
+// The first screen with a parameter (a detail page is the most layout-heavy one), else the first screen
+// that is not open to everyone, else the first page.
+export function pickResponsiveRoute(routes) {
+  return routes.find((r) => r.parameterized) ?? routes.find((r) => r.guard !== 'none') ?? routes[0];
 }
 
 async function cli() {
   const { anchor } = parseCliArgs(process.argv.slice(2));
   execFileSync('npm run build', { cwd: ROOT, stdio: 'inherit', shell: true });
-  const srv = await serveStatic(DIST, { spaFallback: true });
+  const browser = await launchChromium();
   try {
-    const { failures } = await assertResponsive({ origin: srv.origin, route: 'detail/11', anchorSelector: anchor });
-    if (failures.length) {
-      process.stderr.write(formatCorrectiveMessage(failures) + '\n');
-      process.exit(1);
-    }
-    process.stdout.write('responsive check passed at 375, 768, 1280\n');
+    await withStack({ dist: DIST, seed: true }, async (stack) => {
+      const route = pickResponsiveRoute(await discoverRoutes(browser, stack));
+      if (!route) throw new Error('No routes to check: the router config lists no pages.');
+      const { failures } = await assertResponsive({
+        origin: stack.bffOrigin,
+        route: route.path,
+        anchorSelector: anchor,
+        browser,
+        authenticate: (page) => signIn(page, { bffOrigin: stack.bffOrigin }),
+      });
+      if (failures.length) {
+        process.stderr.write(formatCorrectiveMessage(failures) + '\n');
+        process.exitCode = 1;
+        return;
+      }
+      process.stdout.write(`responsive check passed at 375, 768, 1280 on /${route.path} (signed in)\n`);
+    });
   } finally {
-    await srv.close();
+    await browser.close();
   }
 }
 

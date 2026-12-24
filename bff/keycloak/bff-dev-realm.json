@@ -6,14 +6,14 @@
   "clients": [
     {
       "clientId": "angular-jig-bff",
-      "name": "Hero Ops Console BFF",
+      "name": "Angular Jig BFF",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
       "secret": "bff-dev-secret-change-in-prod",
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
-      "serviceAccountsEnabled": false,
+      "serviceAccountsEnabled": true,
       "redirectUris": [
         "https://localhost:5001/bff/callback",
         "https://127.0.0.1:5001/bff/callback"
@@ -59,13 +59,13 @@
       "username": "commander",
       "enabled": true,
       "emailVerified": true,
-      "firstName": "Hero",
+      "firstName": "Dev",
       "lastName": "Commander",
-      "email": "commander@heroops.local",
+      "email": "commander@jig.local",
       "credentials": [
         {
           "type": "password",
-          "value": "hero123",
+          "value": "dev-password",
           "temporary": false
         }
       ],
@@ -77,15 +77,21 @@
       "emailVerified": true,
       "firstName": "Field",
       "lastName": "Operator",
-      "email": "operator@heroops.local",
+      "email": "operator@jig.local",
       "credentials": [
         {
           "type": "password",
-          "value": "hero123",
+          "value": "dev-password",
           "temporary": false
         }
       ],
       "realmRoles": ["operator", "offline_access"]
+    },
+    {
+      "id": "angular-jig-bff",
+      "username": "service-account-angular-jig-bff",
+      "enabled": true,
+      "serviceAccountClientId": "angular-jig-bff"
     }
   ],
   "roles": {

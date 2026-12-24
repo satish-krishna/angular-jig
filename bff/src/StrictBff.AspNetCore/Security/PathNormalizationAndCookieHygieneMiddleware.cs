@@ -8,7 +8,7 @@ namespace StrictBff.AspNetCore.Security;
 
 /// <summary>
 /// Runs before routing so the UI guard and YARP always evaluate the exact same normalized path
-/// across /bff, /api, and any configured ApiRoutes prefixes, rejects duplicate __Host- BFF cookies,
+/// across /bff, /api, and any configured ApiRoutes prefixes, rejects duplicate __Host-Http- BFF cookies,
 /// and scrubs /bff/callback query strings from distributed tracing spans.
 /// </summary>
 public sealed class PathNormalizationAndCookieHygieneMiddleware(
@@ -80,12 +80,14 @@ public sealed class PathNormalizationAndCookieHygieneMiddleware(
                 continue;
             }
 
-            var templateIdx = route.Path.IndexOf('{');
-            var staticPrefix = templateIdx >= 0 ? route.Path[..templateIdx] : route.Path;
-            staticPrefix = staticPrefix.TrimEnd('/');
-            if (staticPrefix.StartsWith('/') && staticPrefix.Length > 1)
+            // Protect the route's whole first segment (/graphql for /graphql/query), not just the listed
+            // path: an ambiguous encoding aimed at a sibling of a listed endpoint must be rejected too.
+            var trimmed = route.Path.TrimStart('/');
+            var segmentEnd = trimmed.IndexOfAny(['/', '{']);
+            var firstSegment = segmentEnd >= 0 ? trimmed[..segmentEnd] : trimmed;
+            if (firstSegment.Length > 0)
             {
-                prefixes.Add(staticPrefix);
+                prefixes.Add("/" + firstSegment);
             }
         }
 

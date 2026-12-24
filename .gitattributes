@@ -19,3 +19,5 @@ schematics/slice/spec.schema.json text eol=lf
 # ("Invalid or unexpected token"), which core.autocrlf produces on Windows. Pin every script to LF.
 *.mjs text eol=lf
 *.cjs text eol=lf
+schematics/slice/tests/base-appsettings.json text eol=lf
+schematics/slice/tests/base-entity-registry.g.cs text eol=lf

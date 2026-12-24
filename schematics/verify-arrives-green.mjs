@@ -3,12 +3,14 @@
 // fixtures into this worktree's own src/app with the real Angular CLI, compares every file to the
 // golden exemplars, then runs the build, lint, stylelint, the unit tests and the five structural
 // counters, the app-css gate hook on every generated stylesheet and template, a boot check
-// of the generated routes, the routing gate's shell check. It always restores src/app afterwards (git checkout + git clean on src/app only).
+// of the generated routes, the routing gate's shell check, and `dotnet test` on the BFF solution with the generated
+// modules and tests in it. It always restores what it wrote afterwards: src/app, and the BFF files the entity kind
+// emits (git checkout + git clean on exactly those paths).
 //
 //   node schematics/verify-arrives-green.mjs [--counters-ref <git ref>]
 //
-// It refuses to start when src/app has uncommitted changes, because the restore step would
-// destroy them.
+// It refuses to start when src/app or one of the BFF files it writes has uncommitted changes, because the
+// restore step would destroy them.
 //
 // The counters are read from a git ref (default: HEAD, the committed harness/counter) into a temporary
 // folder inside the worktree, so Node resolves their packages from node_modules and a substrate that
@@ -27,6 +29,8 @@ const FIXTURES = ['book', 'member', 'loan']; // referenced entities first; these
 // type-checks, not just that it parses: optional fields of every type, an entity-only spec, a boolean
 // filter, an enum filter, single and many refs, numbers without bounds, dates.
 const NOVEL = ['gadget', 'ticket', 'shipment', 'status-note'];
+// Shared files every entity edits: a golden holds one entity's edit, the tree holds all of them.
+const ACCUMULATING = ['src/app/app.routes.ts', 'bff/src/BffHost/appsettings.json', 'bff/src/AppApi/Entities/EntityRegistry.g.cs'];
 const COUNTERS = [
   ['seal', 'counter.mjs'],
   ['component-shape', 'component-shape-counter.mjs'],
@@ -52,9 +56,17 @@ const record = (name, ok, detail) => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `: ${detail}` : ''}`);
 };
 
-const dirty = run('git', ['status', '--porcelain', '--', 'src/app']).out.trim();
+// Everything the generation writes and the restore step reverts.
+const OWNED = [
+  'src/app',
+  'bff/src/AppApi/Contracts',
+  'bff/src/AppApi/Entities',
+  'bff/src/BffHost/appsettings.json',
+  'bff/tests/BffHost.Tests/Entities',
+];
+const dirty = run('git', ['status', '--porcelain', '--', ...OWNED]).out.trim();
 if (dirty) {
-  console.error(`Refusing to run: src/app has uncommitted changes that the restore step would destroy:\n${dirty}`);
+  console.error(`Refusing to run: files the generation writes have uncommitted changes that the restore step would destroy:\n${dirty}`);
   process.exit(2);
 }
 
@@ -72,6 +84,7 @@ const hadDist = existsSync(join(root, 'dist'));
 let exitCode = 0;
 const createdSpecs = []; // spec files step 6 adds under specs/, removed again in the restore
 let createdSpecsDir = false;
+let builtRelease = false;
 try {
   // 1. Generate with the real CLI.
   let generated = 0;
@@ -100,7 +113,7 @@ try {
   // person changed it refuses without --force; --force puts the generator's bytes back.
   const unchanged = run('npx', ['ng', 'generate', 'slice', '--spec', 'schematics/slice/fixtures/book.json']);
   record('rerun over unchanged output writes nothing', unchanged.status === 0 && !/^(CREATE|UPDATE) /m.test(unchanged.out), `exit ${unchanged.status}`);
-  const edited = join(root, 'src', 'app', 'book', 'book.model.ts');
+  const edited = join(root, 'src', 'app', 'book', 'book.schema.ts');
   const original = readFileSync(edited, 'utf8');
   writeFileSync(edited, `${original}// edited by hand${NL}`);
   const refused = run('npx', ['ng', 'generate', 'slice', '--spec', 'schematics/slice/fixtures/book.json']);
@@ -109,6 +122,11 @@ try {
   record('rerun with --force restores the generator output', forced.status === 0 && readFileSync(edited, 'utf8') === original, `exit ${forced.status}`);
   collect(forced.out);
 
+  // The contract JSON the generator wrote must be what the real export derives from the generated schema files:
+  // fixtures and novel specs alike.
+  const contracts = run('node', ['scripts/contracts.mjs', '--check']);
+  record('check:contracts finds every generated contract up to date', contracts.status === 0, stripAnsi(contracts.out).slice(0, 600));
+
   // 2. What the CLI wrote is what the golden exemplars say it should write, byte for byte.
   let compared = 0;
   const mismatched = [];
@@ -116,14 +134,18 @@ try {
     const goldenRoot = join(root, 'schematics', 'slice', 'golden', name);
     for (const file of walk(goldenRoot)) {
       const rel = relative(goldenRoot, file).replace(/\\/g, '/');
-      if (rel === 'src/app/app.routes.ts') continue; // accumulates across fixtures, checked below
+      if (ACCUMULATING.includes(rel)) continue; // accumulate across fixtures, checked below
       compared++;
       if (readFileSync(file, 'utf8') !== readFileSync(join(root, rel), 'utf8')) mismatched.push(rel);
     }
   }
   const routes = readFileSync(join(root, 'src/app/app.routes.ts'), 'utf8');
   const routesOk = ["path: 'books'", "path: 'members'", "path: 'loans'"].every((p) => routes.includes(p));
-  record('CLI output equals the golden exemplars', mismatched.length === 0 && routesOk, `${compared} files compared${mismatched.length ? `, differing: ${mismatched.join(', ')}` : ''}; routes added: ${routesOk}`);
+  const settings = JSON.parse(readFileSync(join(root, 'bff/src/BffHost/appsettings.json'), 'utf8')).Bff.ApiRoutes.map((r) => r.RouteId);
+  const routesBff = ['books', 'members', 'loans'].every((p) => ['list', 'get', 'create', 'update', 'delete'].every((v) => settings.includes(`api-${p}-${v}`)));
+  const registry = readFileSync(join(root, 'bff/src/AppApi/Entities/EntityRegistry.g.cs'), 'utf8');
+  const registryOk = ['Books.BookModule', 'Loans.LoanModule', 'Members.MemberModule'].every((m) => registry.includes(m));
+  record('CLI output equals the golden exemplars', mismatched.length === 0 && routesOk && routesBff && registryOk, `${compared} files compared${mismatched.length ? `, differing: ${mismatched.join(', ')}` : ''}; routes added: ${routesOk}; BFF routes: ${routesBff}; registry: ${registryOk}`);
 
   // 3. The gates.
   // A real type check of the application and of the specs, which transpile-only checks never do.
@@ -152,8 +174,22 @@ try {
   );
 
   // 3b. Boot the generated manage routes in a real browser (check-boot builds the development configuration itself).
+  // The boot check starts the real stack from the Release binaries, so they must already contain the generated
+  // modules: a stale AppApi answers 404 for /api/books and the page logs it.
+  builtRelease = true;
+  const release = run('dotnet', ['build', 'bff/BffHost.sln', '-c', 'Release', '--nologo', '-v', 'q']);
+  record('dotnet build bff/BffHost.sln -c Release with the generated modules', release.status === 0, release.status === 0 ? '' : release.out.split(NL).filter((l) => l.trim()).slice(-25).join(NL));
   const boot = run('node', ['harness/gate/check-boot.mjs', '--route', 'books', '--route', 'members', '--route', 'loans']);
   record('boot check: books, members, loans render with no runtime errors', boot.status === 0 && /boot check passed/.test(boot.out), boot.status === 0 ? '3 routes' : boot.out.split(NL).filter((l) => l.trim()).slice(-25).join(NL));
+
+  // 3c. The generated .NET side builds and its tests pass, with the BFF's own tests beside them.
+  const dotnet = run('dotnet', ['test', 'bff/BffHost.sln', '--nologo']);
+  const dotnetSummary = /^(?:Passed|Failed)!.*$/gm;
+  const summaries = dotnet.out.match(dotnetSummary) ?? [];
+  record('dotnet test bff/BffHost.sln with the generated modules', dotnet.status === 0 && summaries.length > 0 && summaries.every((s) => s.startsWith('Passed!')), summaries.join(' | ') || dotnet.out.split(NL).filter((l) => l.trim()).slice(-25).join(NL));
+  const listed = run('dotnet', ['test', 'bff/tests/BffHost.Tests', '--no-build', '--list-tests', '--filter', 'FullyQualifiedName~BffHost.Tests.Entities']);
+  const missingTests = ['BooksTests', 'LoansTests', 'MembersTests'].filter((c) => !listed.out.includes(`BffHost.Tests.Entities.${c}.`));
+  record('the generated BooksTests, LoansTests and MembersTests ran', listed.status === 0 && missingTests.length === 0, missingTests.length ? `not found: ${missingTests.join(', ')}` : '');
 
   // 4. The counters, read from a git ref and run against the files the generation wrote.
   rmSync(tmp, { recursive: true, force: true });
@@ -210,12 +246,12 @@ try {
   const routed = routeCheck();
   record('gate hook route-to-generator finds no headerless generator-owned file', routed.status === 0, stripAnsi(`${routed.stdout ?? ''}${routed.stderr ?? ''}`).slice(0, 600));
   // The negative control: the same check fails once one generated file loses its header.
-  const probe = join(root, 'src', 'app', 'book', 'book.model.ts');
+  const probe = join(root, 'src', 'app', 'book', 'book.schema.ts');
   const header = readFileSync(probe, 'utf8');
   writeFileSync(probe, header.split('\n').slice(1).join('\n'));
   const stripped = routeCheck();
   writeFileSync(probe, header);
-  record('gate hook route-to-generator reports a generated file without its header', stripped.status === 2 && /book\.model\.ts/.test(stripped.stderr ?? ''), `exit ${stripped.status}`);
+  record('gate hook route-to-generator reports a generated file without its header', stripped.status === 2 && /book\.schema\.ts/.test(stripped.stderr ?? ''), `exit ${stripped.status}`);
 } catch (error) {
   record('verification could not complete', false, String(error.message ?? error).split('\n').slice(0, 20).join('\n'));
 } finally {
@@ -225,9 +261,26 @@ try {
   if (createdSpecsDir) rmSync(join(root, 'specs'), { recursive: true, force: true });
   run('git', ['checkout', '--', 'src/app']);
   run('git', ['clean', '-fdq', '--', 'src/app']);
+  // The entity kind also writes each entity's contract into the BFF's Contracts folder...
+  run('git', ['clean', '-fq', '--', 'bff/src/AppApi/Contracts/*.schema.json']);
+  // ...its server seed and module under AppApi/Entities/<Plural>/, and its tests under the BFF test project...
+  run('git', ['clean', '-fq', '--', 'bff/src/AppApi/Entities/*/*.seed.json', 'bff/src/AppApi/Entities/*/*Module.cs', 'bff/tests/BffHost.Tests/Entities']);
+  // ...and edits two shared BFF files: the route allowlist and the module registry.
+  run('git', ['checkout', '--', 'bff/src/BffHost/appsettings.json', 'bff/src/AppApi/Entities/EntityRegistry.g.cs']);
+  // Remove the entity folders the generation created, once empty.
+  const entitiesDir = join(root, 'bff', 'src', 'AppApi', 'Entities');
+  if (existsSync(entitiesDir)) {
+    for (const entry of readdirSync(entitiesDir)) {
+      const dir = join(entitiesDir, entry);
+      if (statSync(dir).isDirectory() && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true });
+    }
+  }
   if (!hadDist) rmSync(join(root, 'dist'), { recursive: true, force: true });
-  const left = run('git', ['status', '--porcelain', '--', 'src/app']).out.trim();
-  record('src/app restored to the committed state', left === '', left);
+  // The Release binaries now hold the generated modules; rebuild them from the restored sources so the next gate that
+  // starts the real stack does not serve routes the committed tree does not have.
+  if (builtRelease) run('dotnet', ['build', 'bff/BffHost.sln', '-c', 'Release', '--nologo', '-v', 'q']);
+  const left = run('git', ['status', '--porcelain', '--', ...OWNED]).out.trim();
+  record('src/app and the generated BFF files restored to the committed state', left === '', left);
 }
 
 const failed = results.filter((r) => !r.ok);

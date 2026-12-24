@@ -24,8 +24,14 @@ public sealed class BffOptions
 {
     public const string SectionName = "Bff";
 
-    public string CookieSessionName { get; set; } = "__Host-bff_session";
-    public string CookieTxPrefix { get; set; } = "__Host-bff_tx_";
+    /// <summary>
+    /// Session cookie name. Must start with <c>__Host-Http-</c> (RFC 10017 section 6.1): on top of
+    /// __Host- (Secure, Path=/, no Domain), browsers refuse to let page script set such a cookie.
+    /// </summary>
+    public string CookieSessionName { get; set; } = "__Host-Http-bff_session";
+
+    /// <summary>Prefix of the per-login transaction cookies. Must start with <c>__Host-Http-</c>.</summary>
+    public string CookieTxPrefix { get; set; } = "__Host-Http-bff_tx_";
     public string CsrfHeaderName { get; set; } = "X-CSRF";
     public string CsrfHeaderValue { get; set; } = "1";
     public FetchMetadataPolicy FetchMetadata { get; set; } = FetchMetadataPolicy.FailClosed;
@@ -45,17 +51,41 @@ public sealed class BffOptions
     public int MaxDevProxyHtmlBytes { get; set; } = 2 * 1024 * 1024;
     public string DownstreamApiBaseUrl { get; set; } = "https://localhost:5002";
     public List<BffApiRouteOptions> ApiRoutes { get; set; } = [];
+    /// <summary>
+    /// Exact IP addresses of the reverse proxies whose X-Forwarded-For and X-Forwarded-Proto are
+    /// trusted. Empty (the default) means forwarded headers are ignored and the connection's own
+    /// address keys every per-client limit. Behind a TLS-terminating proxy, list it here, or its
+    /// network in <see cref="KnownNetworks"/>.
+    /// </summary>
     public List<string> KnownProxies { get; set; } = [];
+
+    /// <summary>
+    /// Networks in CIDR form (for example 10.240.0.0/16) whose addresses are trusted proxies, for an
+    /// ingress whose addresses change. Same rules as <see cref="KnownProxies"/>.
+    /// </summary>
+    public List<string> KnownNetworks { get; set; } = [];
+
+    /// <summary>
+    /// How many proxy hops to read from X-Forwarded-For, right to left (default 1). A CDN in front of
+    /// an ingress is 2, and each hop's address must then be a known proxy or inside a known network.
+    /// </summary>
+    public int ForwardLimit { get; set; } = 1;
     public OidcOptions Oidc { get; set; } = new();
     public GuestSessionOptions Guest { get; set; } = new();
     public SessionDataOptions SessionData { get; set; } = new();
     public BffRateLimitOptions RateLimits { get; set; } = new();
 }
 
+/// <summary>
+/// One explicitly listed downstream API endpoint (RFC 10017 section 6.1.3.6). The path may contain
+/// route parameters such as <c>{id}</c> but never a catch-all, and the allowed HTTP methods must be
+/// listed. Requests under <c>/api</c> that match no entry are refused with 404 <c>route_not_listed</c>.
+/// </summary>
 public sealed class BffApiRouteOptions
 {
     public string RouteId { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
+    public List<string> Methods { get; set; } = [];
     public BffApiPolicy Policy { get; set; } = BffApiPolicy.AuthenticatedOnly;
     public int? Order { get; set; }
 }
@@ -69,6 +99,12 @@ public sealed class OidcOptions
     public List<string> Scopes { get; set; } = ["openid", "profile", "email", "offline_access"];
     public List<string> AllowedJwtAlgorithms { get; set; } = ["RS256", "ES256", "PS256"];
     public bool RequireHttpsMetadata { get; set; } = true;
+
+    /// <summary>
+    /// Timeout for every call to the identity provider (discovery, token, revocation). Short, so a
+    /// hung IdP turns into a prompt 503 instead of requests waiting on it for HttpClient's 100 s default.
+    /// </summary>
+    public TimeSpan BackchannelTimeout { get; set; } = TimeSpan.FromSeconds(10);
     public bool IncludeLogoutHint { get; set; } = true;
     public TimeSpan JwksRefreshMinInterval { get; set; } = TimeSpan.FromMinutes(1);
     public List<string> BackchannelLogoutAllowedIps { get; set; } = [];
@@ -83,9 +119,12 @@ public sealed class GuestSessionOptions
     public TimeSpan SlidingExpiration { get; set; } = TimeSpan.FromHours(24);
     public TimeSpan AbsoluteExpiration { get; set; } = TimeSpan.FromDays(7);
     public int MaxLiveGuestSessions { get; set; } = 10_000;
-    public string GuestJwtIssuer { get; set; } = "https://angular-jig.bff.internal";
-    public string GuestJwtAudience { get; set; } = "angular-jig-downstream-api";
-    public TimeSpan GuestJwtLifetime { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Scopes requested for the BFF's client-credentials token, which every guest call carries
+    /// downstream (ADR-0004). Empty requests the client's default scopes.
+    /// </summary>
+    public List<string> DownstreamScopes { get; set; } = [];
 }
 
 public enum SessionItemWriteMode

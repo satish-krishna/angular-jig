@@ -1,0 +1,97 @@
+{
+  "entity": "Mission",
+  "plural": "missions",
+  "labels": {
+    "singular": "mission",
+    "plural": "missions"
+  },
+  "kinds": [
+    "entity",
+    "form"
+  ],
+  "fields": [
+    {
+      "name": "codename",
+      "type": "string",
+      "label": "Codename",
+      "required": true,
+      "placeholder": "Mission codename"
+    },
+    {
+      "name": "objective",
+      "type": "string",
+      "label": "Objective",
+      "required": true,
+      "placeholder": "What this mission achieves"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "label": "Status",
+      "required": true,
+      "placeholder": "Select a status",
+      "options": [
+        "Planned",
+        "Active",
+        "Complete",
+        "Failed",
+        "Aborted"
+      ]
+    },
+    {
+      "name": "priority",
+      "type": "boolean",
+      "label": "Priority deployment",
+      "required": true,
+      "default": false
+    },
+    {
+      "name": "threatId",
+      "type": "ref",
+      "label": "Linked Threat",
+      "required": false,
+      "placeholder": "No linked threat",
+      "ref": {
+        "entity": "Threat",
+        "plural": "threats",
+        "label": "designation"
+      }
+    },
+    {
+      "name": "heroIds",
+      "type": "ref",
+      "label": "Assigned Heroes",
+      "required": false,
+      "inForm": false,
+      "many": true,
+      "default": [],
+      "ref": {
+        "entity": "Hero",
+        "plural": "heroes",
+        "label": "name"
+      }
+    },
+    {
+      "name": "startedOn",
+      "type": "date",
+      "label": "Started On",
+      "required": true,
+      "placeholder": "YYYY-MM-DD"
+    },
+    {
+      "name": "debrief",
+      "type": "text",
+      "label": "Debrief",
+      "required": false,
+      "placeholder": "After-action notes"
+    }
+  ],
+  "examples": [
+    {"codename":"Tidebreaker","objective":"Halt the Leviathan Bloom at the shelf","status":"Active","priority":true,"threatId":"1","heroIds":["1","3"],"startedOn":"2026-08-02","debrief":""},
+    {"codename":"Cold Ledger","objective":"Trace Gilded Hand financing","status":"Active","priority":false,"threatId":"2","heroIds":["6"],"startedOn":"2026-07-19","debrief":""},
+    {"codename":"Quiet Lattice","objective":"Maintain the Atacama containment","status":"Complete","priority":false,"threatId":"3","heroIds":["2","5"],"startedOn":"2026-02-04","debrief":"Containment held. No casualties."},
+    {"codename":"Warden Recall","objective":"Bring Warden Prime in without escalation","status":"Planned","priority":true,"threatId":"4","heroIds":[],"startedOn":"2026-09-01","debrief":""},
+    {"codename":"Long Listen","objective":"Characterize the Hollow Star signal","status":"Active","priority":true,"threatId":"5","heroIds":["4"],"startedOn":"2026-07-22","debrief":""},
+    {"codename":"Chorus End","objective":"Stand down the Reykjavik response","status":"Aborted","priority":false,"threatId":null,"heroIds":["7"],"startedOn":"2025-09-10","debrief":"Stood down; threat self-resolved."}
+  ]
+}

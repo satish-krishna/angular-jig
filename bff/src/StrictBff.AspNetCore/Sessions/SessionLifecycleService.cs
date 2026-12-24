@@ -7,7 +7,8 @@ using Microsoft.Extensions.Options;
 
 namespace StrictBff.AspNetCore.Sessions;
 
-public sealed record TokenAcquisitionResult(bool Success, string? AccessToken, bool SessionExpired);
+/// <param name="RefreshUnavailable">The access token has expired and could not be refreshed for a temporary reason; the session is kept.</param>
+public sealed record TokenAcquisitionResult(bool Success, string? AccessToken, bool SessionExpired, bool RefreshUnavailable = false);
 
 public sealed record LoginCompletionResult(bool Success, string RedirectTo, string? Error = null);
 
@@ -125,7 +126,6 @@ public sealed partial class SessionLifecycleService(
             IdpSessionId: null,
             User: null,
             EncryptedTokens: null,
-            GuestData: new Dictionary<string, string>(StringComparer.Ordinal),
             HasWritten: hasWritten,
             CreatedAt: now,
             LastAccessedAt: now,
@@ -288,7 +288,6 @@ public sealed partial class SessionLifecycleService(
             IdpSessionId: idValidation.SessionId,
             User: idValidation.Profile,
             EncryptedTokens: encryptedTokens,
-            GuestData: new Dictionary<string, string>(StringComparer.Ordinal),
             HasWritten: true,
             CreatedAt: now,
             LastAccessedAt: now,
@@ -315,11 +314,14 @@ public sealed partial class SessionLifecycleService(
                     {
                         try
                         {
+                            var upgraded = authSession;
                             foreach (var handler in upgradeHandlers)
                             {
-                                await handler.OnUpgradeAsync(guestSession, authSession, ct);
+                                upgraded = await handler.OnUpgradeAsync(guestSession, upgraded, ct);
                             }
 
+                            // Only a complete run is kept: a handler that throws leaves the new session as it was.
+                            authSession = upgraded;
                             guestUpgradeStatus = "succeeded";
                         }
                         catch (Exception ex)
@@ -400,13 +402,24 @@ public sealed partial class SessionLifecycleService(
             return new TokenAcquisitionResult(false, null, SessionExpired: true);
         }
 
-        var refreshed = await oidcClient.RefreshTokenAsync(latestTokens.RefreshToken, ct);
-        if (refreshed is null)
+        var refresh = await oidcClient.RefreshTokenAsync(latestTokens.RefreshToken, ct);
+        if (refresh.Outcome == RefreshOutcome.InvalidGrant)
         {
             await sessionStore.DeleteAsync(latestSession.SessionKeyHash, ct);
             cookieService.ClearSessionCookie(context.Response);
             return new TokenAcquisitionResult(false, null, SessionExpired: true);
         }
+
+        if (refresh.Outcome == RefreshOutcome.Unavailable || refresh.Tokens is null)
+        {
+            // Keep the session (RFC 10017 section 6.1.2.2). The refresh runs RefreshSkew early, so the
+            // current access token may still be usable; only once it has really expired is the call refused.
+            return timeProvider.GetUtcNow() < latestTokens.AccessTokenExpiresAt
+                ? new TokenAcquisitionResult(true, latestTokens.AccessToken, SessionExpired: false)
+                : new TokenAcquisitionResult(false, null, SessionExpired: false, RefreshUnavailable: true);
+        }
+
+        var refreshed = refresh.Tokens;
 
         var updated = await sessionStore.TryUpdateTokensAsync(
             latestSession.SessionKeyHash,
@@ -498,7 +511,9 @@ public sealed partial class SessionLifecycleService(
 
     /// <summary>
     /// Strict local returnUrl validation: must start with a single '/', rejecting '//', '/\',
-    /// encoded backslash (%5C), and raw or percent-encoded control characters.
+    /// encoded backslash (%5C), raw or percent-encoded control characters, and "." or ".." path
+    /// segments (raw or %2E-encoded), which a browser removes before resolving: "/.//evil.example"
+    /// resolves to the path "//evil.example", a scheme-relative URL to another host.
     /// </summary>
     public static string NormalizeLocalReturnUrl(string? returnUrl)
     {
@@ -514,7 +529,8 @@ public sealed partial class SessionLifecycleService(
             || trimmed.Contains('\\')
             || trimmed.Contains("%5c", StringComparison.OrdinalIgnoreCase)
             || HasRawControlChars(trimmed)
-            || EncodedControlCharRegex().IsMatch(trimmed))
+            || EncodedControlCharRegex().IsMatch(trimmed)
+            || DotSegmentRegex().IsMatch(PathPart(trimmed)))
         {
             return "/";
         }
@@ -537,6 +553,16 @@ public sealed partial class SessionLifecycleService(
 
     [GeneratedRegex("%(0[0-9a-fA-F]|1[0-9a-fA-F]|7[fF])", RegexOptions.CultureInvariant)]
     private static partial Regex EncodedControlCharRegex();
+
+    // A whole path segment of "." or "..", each dot raw or as %2E.
+    [GeneratedRegex(@"(^|/)(\.|%2[eE]){1,2}(/|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex DotSegmentRegex();
+
+    private static string PathPart(string url)
+    {
+        var end = url.IndexOfAny(['?', '#']);
+        return end < 0 ? url : url[..end];
+    }
 
     private string BuildSignInErrorRedirect(string errorCode)
     {

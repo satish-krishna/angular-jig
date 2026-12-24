@@ -44,6 +44,10 @@
   @apply flex gap-2;
 }
 
+.books__problem {
+  @apply flex flex-wrap items-center gap-3;
+}
+
 .books__footer {
   @apply flex flex-wrap items-center justify-between gap-2;
 }

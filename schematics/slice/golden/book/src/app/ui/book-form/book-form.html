@@ -69,7 +69,7 @@
     </hlm-field>
 
     <hlm-field orientation="horizontal">
-      <button hlmBtn type="submit">{{ submitLabel() }}</button>
+      <button hlmBtn type="submit" [disabled]="saving()">{{ submitLabel() }}</button>
       <button hlmBtn type="button" variant="outline" (click)="cancel.emit()">Cancel</button>
     </hlm-field>
   </hlm-field-group>

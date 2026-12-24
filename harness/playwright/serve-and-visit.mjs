@@ -46,12 +46,23 @@ export function launchChromium() {
   return chromium.launch();
 }
 
-export async function visitBreakpoint(browser, url, breakpoint) {
-  const context = await browser.newContext({
-    viewport: { width: breakpoint, height: 900 },
-    deviceScaleFactor: 1,
-  });
+/**
+ * A fresh browser context and page. `authenticate(page)` runs first, before the page under test is
+ * loaded, so a gate can sign in through the real identity provider (or start a guest session) and
+ * then measure only what the route does. A context that authenticates also tolerates the BFF's
+ * self-signed development certificate.
+ */
+export async function openContext(browser, { width = 1280, height = 900, authenticate, ignoreHTTPSErrors = Boolean(authenticate), bypassCSP = false } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, ignoreHTTPSErrors, bypassCSP });
   const page = await context.newPage();
+  if (authenticate) await authenticate(page);
+  return { context, page };
+}
+
+export async function visitBreakpoint(browser, url, breakpoint, { authenticate } = {}) {
+  // The BFF serves a strict CSP that forbids the inline style tag below. Geometry is what this visit
+  // measures; the CSP itself is checked by bff/scripts/check-csp-nonces.mjs.
+  const { context, page } = await openContext(browser, { width: breakpoint, authenticate, bypassCSP: true });
   await page.goto(url, { waitUntil: 'networkidle' });
   await page.addStyleTag({
     content: '*,*::before,*::after{transition:none!important;animation:none!important}',

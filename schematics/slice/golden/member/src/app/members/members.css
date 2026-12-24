@@ -39,3 +39,7 @@
 .members__actions {
   @apply flex gap-2;
 }
+
+.members__problem {
+  @apply flex flex-wrap items-center gap-3;
+}

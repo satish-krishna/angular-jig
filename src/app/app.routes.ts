@@ -2,7 +2,7 @@ import { Routes } from '@angular/router';
 import { requireAuthenticatedGuard, requireGuestOrAuthGuard } from '@angular-jig/bff-auth';
 
 export const routes: Routes = [
-  { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
+  { path: '', pathMatch: 'full', redirectTo: 'home' },
   {
     path: 'sign-in',
     loadComponent: () => import('./sign-in/sign-in').then((m) => m.SignIn),
@@ -10,6 +10,11 @@ export const routes: Routes = [
   {
     path: 'signed-out',
     loadComponent: () => import('./sign-in/sign-in').then((m) => m.SignIn),
+  },
+  {
+    path: 'home',
+    canActivate: [requireGuestOrAuthGuard],
+    loadComponent: () => import('./home/home').then((m) => m.Home),
   },
   {
     path: 'dashboard',

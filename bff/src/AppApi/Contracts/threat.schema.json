@@ -1,0 +1,242 @@
+{
+  "entity": "Threat",
+  "plural": "threats",
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "designation": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "label": "Designation",
+        "control": "text",
+        "placeholder": "Threat designation"
+      },
+      "category": {
+        "type": "string",
+        "enum": ["Kaiju", "Rogue", "Anomaly", "Syndicate", "Cosmic"],
+        "label": "Category",
+        "control": "select",
+        "placeholder": "Select a category",
+        "options": [
+          {
+            "value": "Kaiju",
+            "label": "Kaiju"
+          },
+          {
+            "value": "Rogue",
+            "label": "Rogue"
+          },
+          {
+            "value": "Anomaly",
+            "label": "Anomaly"
+          },
+          {
+            "value": "Syndicate",
+            "label": "Syndicate"
+          },
+          {
+            "value": "Cosmic",
+            "label": "Cosmic"
+          }
+        ]
+      },
+      "level": {
+        "type": "string",
+        "enum": ["Low", "Moderate", "Severe", "Critical"],
+        "label": "Threat Level",
+        "control": "select",
+        "placeholder": "Select a level",
+        "options": [
+          {
+            "value": "Low",
+            "label": "Low"
+          },
+          {
+            "value": "Moderate",
+            "label": "Moderate"
+          },
+          {
+            "value": "Severe",
+            "label": "Severe"
+          },
+          {
+            "value": "Critical",
+            "label": "Critical"
+          }
+        ]
+      },
+      "status": {
+        "type": "string",
+        "enum": ["Active", "Contained", "Neutralized"],
+        "label": "Status",
+        "control": "select",
+        "placeholder": "Select a status",
+        "options": [
+          {
+            "value": "Active",
+            "label": "Active"
+          },
+          {
+            "value": "Contained",
+            "label": "Contained"
+          },
+          {
+            "value": "Neutralized",
+            "label": "Neutralized"
+          }
+        ]
+      },
+      "location": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "label": "Location",
+        "control": "text",
+        "placeholder": "Last known location"
+      },
+      "firstSeenOn": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "label": "First Seen",
+        "control": "text",
+        "placeholder": "YYYY-MM-DD"
+      },
+      "notes": {
+        "type": "string",
+        "maxLength": 2000,
+        "label": "Notes",
+        "control": "textarea",
+        "placeholder": "Assessment notes"
+      }
+    },
+    "required": [
+      "id",
+      "designation",
+      "category",
+      "level",
+      "status",
+      "location",
+      "firstSeenOn",
+      "notes"
+    ],
+    "additionalProperties": false
+  },
+  "write": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "designation": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "label": "Designation",
+        "control": "text",
+        "placeholder": "Threat designation"
+      },
+      "category": {
+        "type": "string",
+        "enum": ["Kaiju", "Rogue", "Anomaly", "Syndicate", "Cosmic"],
+        "label": "Category",
+        "control": "select",
+        "placeholder": "Select a category",
+        "options": [
+          {
+            "value": "Kaiju",
+            "label": "Kaiju"
+          },
+          {
+            "value": "Rogue",
+            "label": "Rogue"
+          },
+          {
+            "value": "Anomaly",
+            "label": "Anomaly"
+          },
+          {
+            "value": "Syndicate",
+            "label": "Syndicate"
+          },
+          {
+            "value": "Cosmic",
+            "label": "Cosmic"
+          }
+        ]
+      },
+      "level": {
+        "type": "string",
+        "enum": ["Low", "Moderate", "Severe", "Critical"],
+        "label": "Threat Level",
+        "control": "select",
+        "placeholder": "Select a level",
+        "options": [
+          {
+            "value": "Low",
+            "label": "Low"
+          },
+          {
+            "value": "Moderate",
+            "label": "Moderate"
+          },
+          {
+            "value": "Severe",
+            "label": "Severe"
+          },
+          {
+            "value": "Critical",
+            "label": "Critical"
+          }
+        ]
+      },
+      "status": {
+        "type": "string",
+        "enum": ["Active", "Contained", "Neutralized"],
+        "label": "Status",
+        "control": "select",
+        "placeholder": "Select a status",
+        "options": [
+          {
+            "value": "Active",
+            "label": "Active"
+          },
+          {
+            "value": "Contained",
+            "label": "Contained"
+          },
+          {
+            "value": "Neutralized",
+            "label": "Neutralized"
+          }
+        ]
+      },
+      "location": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "label": "Location",
+        "control": "text",
+        "placeholder": "Last known location"
+      },
+      "firstSeenOn": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "label": "First Seen",
+        "control": "text",
+        "placeholder": "YYYY-MM-DD"
+      },
+      "notes": {
+        "type": "string",
+        "maxLength": 2000,
+        "label": "Notes",
+        "control": "textarea",
+        "placeholder": "Assessment notes"
+      }
+    },
+    "required": ["designation", "category", "level", "status", "location", "firstSeenOn", "notes"],
+    "additionalProperties": false
+  }
+}

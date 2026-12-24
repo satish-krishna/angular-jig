@@ -7,6 +7,7 @@ import { HlmBadgeImports } from '@spartan-ng/helm/badge';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmCardImports } from '@spartan-ng/helm/card';
 import { HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmIconImports } from '@spartan-ng/helm/icon';
 import { HlmTabsImports } from '@spartan-ng/helm/tabs';
 import { HlmLarge, HlmMuted } from '@spartan-ng/helm/typography';
@@ -26,6 +27,7 @@ import { HeroDetailViewModel } from './hero-detail.view-model';
     HlmButtonImports,
     HlmCardImports,
     HlmDialogImports,
+    HlmFieldImports,
     HlmIconImports,
     HlmLarge,
     HlmMuted,

@@ -281,7 +281,7 @@ describe('manage filters, sort and summary', () => {
 describe('manage.createRoute', () => {
   const book = () => JSON.parse(readFixture('book'));
   it('accepts an app path', () => {
-    for (const path of ['/recruit', '/books/new', '/a-b/c1']) {
+    for (const path of ['/new-loan', '/books/new', '/a-b/c1']) {
       const d = book();
       d.manage.createRoute = path;
       expect(parseSpec(d).ok, path).toBe(true);

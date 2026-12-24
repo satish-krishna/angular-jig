@@ -5,7 +5,7 @@ import { BFF_AUTH_CONFIG } from './bff-auth.config';
 
 export const requireAuthenticatedGuard: CanActivateFn = (_route, state) => {
   const auth = inject(AuthSessionService);
-  if (auth.isAuthenticated() || auth.isStandalone()) {
+  if (auth.isAuthenticated()) {
     return true;
   }
 
@@ -18,7 +18,7 @@ export const requireAuthenticatedGuard: CanActivateFn = (_route, state) => {
 
 export const requireGuestOrAuthGuard: CanActivateFn = (_route, state) => {
   const auth = inject(AuthSessionService);
-  if (auth.isAuthenticated() || auth.isGuest() || auth.isStandalone()) {
+  if (auth.isAuthenticated() || auth.isGuest()) {
     return true;
   }
 

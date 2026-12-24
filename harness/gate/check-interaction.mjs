@@ -8,7 +8,7 @@
 // check-boot RENDERS each route and never INTERACTS with it, and every defect
 // in that class lives behind a trigger by definition.
 //
-// The Hero Ops Console build then demonstrated the gap twice, in one run:
+// An earlier application build then demonstrated the gap twice, in one run:
 //
 //   Task 6  Three hlm-select overlays were written without *hlmSelectPortal.
 //           BrnOverlayContent registers its template only under `*` syntax, so
@@ -31,29 +31,24 @@
 // visible, dismissing it makes the overlay go away, and the console stays
 // clean throughout. That triad is exactly the shape of both defects above.
 //
+// The app no longer fakes a user, so the check runs against the real stack (DevIdp, AppApi on a
+// throwaway seeded database, BffHost serving the build): it signs in through DevIdp and checks every
+// routed page, then repeats the pages a guest may open as a guest. Routes come from the router config,
+// with a parameterized route filled in by following the first link to it. It does not build; run
+// `npm run build` first.
+//
 // Usage:
 //   node harness/gate/check-interaction.mjs
-//   node harness/gate/check-interaction.mjs --route missions --route settings
+//   node harness/gate/check-interaction.mjs --route home --route settings
 //   node harness/gate/check-interaction.mjs --json
 
-import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { dirname, join } from 'node:path';
+import { launchChromium, openContext } from '../playwright/serve-and-visit.mjs';
+import { withStack, discoverRoutes, passesFor, assertOnRoute } from '../../bff/scripts/lib/stack.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DIST = join(ROOT, 'dist', 'angular-jig', 'browser');
-
-const MIME = {
-  '.html': 'text/html',
-  '.js': 'text/javascript',
-  '.css': 'text/css',
-  '.ico': 'image/x-icon',
-  '.json': 'application/json',
-  '.svg': 'image/svg+xml',
-  '.woff2': 'font/woff2',
-};
 
 // Elements that are supposed to open an overlay. Each entry is a CSS selector
 // and the selector for the surface it should produce.
@@ -67,118 +62,134 @@ const TRIGGERS = [
   { name: 'select', trigger: 'hlm-select-trigger button', surface: 'hlm-select-content' },
 ];
 
-const DEFAULT_ROUTES = ['dashboard', 'roster', 'detail/11', 'missions', 'threats', 'recruit', 'settings'];
-
 const argv = process.argv.slice(2);
 const asJson = argv.includes('--json');
-const routes = [];
-for (let i = 0; i < argv.length; i++) if (argv[i] === '--route') routes.push(argv[++i]);
-const targetRoutes = routes.length ? routes : DEFAULT_ROUTES;
-
-async function serve() {
-  const server = createServer(async (req, res) => {
-    const url = (req.url ?? '/').split('?')[0];
-    for (const candidate of [join(DIST, url), join(DIST, 'index.html')]) {
-      try {
-        const body = await readFile(candidate);
-        res.writeHead(200, { 'content-type': MIME[extname(candidate)] ?? 'application/octet-stream' });
-        res.end(body);
-        return;
-      } catch {
-        /* fall through to the SPA index */
-      }
-    }
-    res.writeHead(404).end();
-  });
-  await new Promise((r) => server.listen(0, r));
-  return { server, port: server.address().port };
-}
+const only = [];
+for (let i = 0; i < argv.length; i++) if (argv[i] === '--route') only.push(argv[++i]);
 
 const findings = [];
 const checks = [];
 
-const { server, port } = await serve();
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1600, height: 1200 } });
+/** Exercises every overlay trigger on one route. `page` is already signed in (or a guest). */
+async function checkRoute(page, origin, route, pass) {
+  const url = `${origin}/${route}`;
+  let consoleErrors = [];
+  const onConsole = (m) => m.type() === 'error' && consoleErrors.push(m.text());
+  const onPageError = (e) => consoleErrors.push(String(e));
+  page.on('console', onConsole);
+  page.on('pageerror', onPageError);
+  try {
+    await page.goto(url, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(250);
+    try {
+      assertOnRoute(page, route);
+    } catch (e) {
+      findings.push({ pass, route, kind: 'route', detail: e.message });
+      return;
+    }
 
-let consoleErrors = [];
-page.on('console', (m) => m.type() === 'error' && consoleErrors.push(m.text()));
-page.on('pageerror', (e) => consoleErrors.push(String(e)));
+    for (const kind of TRIGGERS) {
+      const triggers = page.locator(kind.trigger);
+      const count = await triggers.count();
 
-for (const route of targetRoutes) {
-  await page.goto(`http://localhost:${port}/${route}`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(250);
+      for (let i = 0; i < count; i++) {
+        const label = `${pass} ${route} :: ${kind.name}[${i}]`;
+        consoleErrors = [];
 
-  for (const kind of TRIGGERS) {
-    const triggers = page.locator(kind.trigger);
-    const count = await triggers.count();
+        // An overlay content element visible BEFORE anything is clicked means the
+        // content was never portalled -- it rendered inline. That is the Task 6
+        // defect, and it is visible without clicking anything.
+        const leakedBefore = await page.locator(`${kind.surface}:visible`).count();
+        if (leakedBefore > 0) {
+          findings.push({
+            pass,
+            route,
+            kind: kind.name,
+            detail: `${kind.surface} is visible before any trigger was clicked (${leakedBefore} of them) -- the content is not on its portal, so it renders inline and the overlay can never open`,
+          });
+          break;
+        }
 
-    for (let i = 0; i < count; i++) {
-      const label = `${route} :: ${kind.name}[${i}]`;
-      consoleErrors = [];
+        try {
+          await triggers.nth(i).click({ timeout: 5000 });
+        } catch {
+          // A trigger that cannot be clicked (offscreen, covered) is not a
+          // defect this check is designed to judge; skip it rather than
+          // manufacture a finding.
+          continue;
+        }
+        await page.waitForTimeout(350);
 
-      // An overlay content element visible BEFORE anything is clicked means the
-      // content was never portalled -- it rendered inline. That is the Task 6
-      // defect, and it is visible without clicking anything.
-      const leakedBefore = await page.locator(`${kind.surface}:visible`).count();
-      if (leakedBefore > 0) {
-        findings.push({
-          route,
-          kind: kind.name,
-          detail: `${kind.surface} is visible before any trigger was clicked (${leakedBefore} of them) -- the content is not on its portal, so it renders inline and the overlay can never open`,
-        });
-        break;
-      }
+        const opened = await page.locator(`${kind.surface}:visible`).count();
+        checks.push({ label, opened: opened > 0 });
 
-      try {
-        await triggers.nth(i).click({ timeout: 5000 });
-      } catch {
-        // A trigger that cannot be clicked (offscreen, covered) is not a
-        // defect this check is designed to judge; skip it rather than
-        // manufacture a finding.
-        continue;
-      }
-      await page.waitForTimeout(350);
+        if (opened === 0) {
+          findings.push({
+            pass,
+            route,
+            kind: kind.name,
+            detail: `clicking ${kind.trigger} #${i} produced no visible ${kind.surface} -- the overlay does not open`,
+          });
+          continue;
+        }
 
-      const opened = await page.locator(`${kind.surface}:visible`).count();
-      checks.push({ label, opened: opened > 0 });
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(350);
+        const stillOpen = await page.locator(`${kind.surface}:visible`).count();
+        if (stillOpen > 0) {
+          findings.push({
+            pass,
+            route,
+            kind: kind.name,
+            detail: `${kind.surface} opened by ${kind.trigger} #${i} did not close on Escape -- it has no dismissal path`,
+          });
+          // Reload rather than leave a modal trapping subsequent clicks.
+          await page.goto(url, { waitUntil: 'networkidle' });
+          await page.waitForTimeout(250);
+        }
 
-      if (opened === 0) {
-        findings.push({
-          route,
-          kind: kind.name,
-          detail: `clicking ${kind.trigger} #${i} produced no visible ${kind.surface} -- the overlay does not open`,
-        });
-        continue;
-      }
-
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(350);
-      const stillOpen = await page.locator(`${kind.surface}:visible`).count();
-      if (stillOpen > 0) {
-        findings.push({
-          route,
-          kind: kind.name,
-          detail: `${kind.surface} opened by ${kind.trigger} #${i} did not close on Escape -- it has no dismissal path`,
-        });
-        // Reload rather than leave a modal trapping subsequent clicks.
-        await page.goto(`http://localhost:${port}/${route}`, { waitUntil: 'networkidle' });
-        await page.waitForTimeout(250);
-      }
-
-      if (consoleErrors.length) {
-        findings.push({
-          route,
-          kind: kind.name,
-          detail: `console error while operating ${kind.trigger} #${i}: ${consoleErrors[0]}`,
-        });
+        if (consoleErrors.length) {
+          findings.push({
+            pass,
+            route,
+            kind: kind.name,
+            detail: `console error while operating ${kind.trigger} #${i}: ${consoleErrors[0]}`,
+          });
+        }
       }
     }
+  } finally {
+    page.off('console', onConsole);
+    page.off('pageerror', onPageError);
   }
 }
 
-await browser.close();
-server.close();
+const browser = await launchChromium();
+let routeCount = 0;
+try {
+  await withStack({ dist: DIST, seed: true }, async (stack) => {
+    const routes = await discoverRoutes(browser, stack, { only, log: (m) => console.error(m) });
+    if (routes.length === 0) throw new Error('No routes to check: the router config lists no pages.');
+    for (const pass of passesFor(stack, routes)) {
+      if (pass.routes.length === 0) continue;
+      const { context, page } = await openContext(browser, { width: 1600, height: 1200, authenticate: pass.authenticate });
+      try {
+        for (const route of pass.routes) {
+          await checkRoute(page, stack.bffOrigin, route.path, pass.label);
+          routeCount++;
+        }
+      } finally {
+        await context.close();
+      }
+    }
+  });
+} finally {
+  await browser.close();
+}
+
+if (checks.length === 0) {
+  findings.push({ pass: 'all', route: '*', kind: 'coverage', detail: 'no overlay was exercised on any route, so this run proved nothing; the pages rendered without a dialog or select trigger (or never rendered the real screen)' });
+}
 
 const tally = { totals: { overlaysExercised: checks.length, failures: findings.length }, findings };
 
@@ -186,10 +197,10 @@ if (asJson) {
   console.log(JSON.stringify(tally, null, 2));
 } else if (findings.length === 0) {
   console.log(
-    `interaction check passed: ${checks.length} overlay(s) across ${targetRoutes.length} route(s) opened, closed, and logged no errors`,
+    `interaction check passed: ${checks.length} overlay(s) across ${routeCount} route visit(s) (signed in, then as a guest) opened, closed, and logged no errors`,
   );
 } else {
-  for (const f of findings) console.log(`FAIL  ${f.route}  [${f.kind}]  ${f.detail}`);
+  for (const f of findings) console.log(`FAIL  [${f.pass}] ${f.route}  [${f.kind}]  ${f.detail}`);
   console.log(`\ninteraction check FAILED: ${findings.length} finding(s) across ${checks.length} overlay(s)`);
 }
 

@@ -1,15 +1,39 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { AuthSessionService } from '@angular-jig/bff-auth';
+import { keepWhileLoading } from '../data/keep-while-loading';
+import { describeWriteFailure } from '../data/write-error';
 import { MissionService } from '../mission/mission.service';
 import { ThreatService } from '../threat/threat.service';
-import type { ThreatLevel, ThreatStatus } from '../threat/threat.model';
-import type { ThreatFormModel } from '../threat/threat.schema';
+import type { ThreatFormModel, ThreatLevel, ThreatStatus } from '../threat/threat.schema';
 
 @Injectable()
 export class ThreatsViewModel {
   private readonly threatService = inject(ThreatService);
   private readonly missionService = inject(MissionService);
+  private readonly session = inject(AuthSessionService);
+
+  // The missions list reloads when a threat changes; keep the counts steady meanwhile.
+  private readonly missions = keepWhileLoading(this.missionService.missions, this.missionService.loading);
 
   readonly threats = this.threatService.threats;
+  readonly loading = this.threatService.loading;
+  readonly loadError = this.threatService.error;
+
+  /** Why the missions list failed to load, or null. Without it the Missions column reads 0 for every threat. */
+  readonly missionsError = this.missionService.error;
+
+  /** Guests read; only a signed-in user sees the controls that write. The BFF and the API enforce it regardless. */
+  readonly canWrite = computed(() => this.session.isAuthenticated());
+  readonly columnCount = computed(() => 6 + (this.canWrite() ? 1 : 0));
+
+  /** True while a save is in flight: a second save is ignored and the form disables its submit. */
+  readonly saving = signal(false);
+
+  /** Why the last save failed, or null. The dialog stays open while it is set. */
+  readonly saveError = signal<string | null>(null);
+
+  /** Why the last delete failed, or null. */
+  readonly removeError = signal<string | null>(null);
 
   readonly searchQuery = signal('');
   readonly levelFilter = signal<ThreatLevel | 'all'>('all');
@@ -34,33 +58,58 @@ export class ThreatsViewModel {
   });
 
   missionCount(threatId: string): number {
-    return this.missionService.missions().filter((m) => m.threatId === threatId).length;
+    return this.missions().filter((m) => m.threatId === threatId).length;
   }
 
   startCreate(): void {
+    this.saveError.set(null);
     this.editing.set('');
   }
 
   startEdit(id: string): void {
+    this.saveError.set(null);
     this.editing.set(id);
   }
 
   cancel(): void {
+    this.saveError.set(null);
     this.editing.set(null);
   }
 
-  save(model: ThreatFormModel): void {
+  reload(): void {
+    this.threatService.reload();
+  }
+
+  /** Saves, then closes the dialog it came from. A refused save sets saveError and leaves the dialog open. */
+  async save(model: ThreatFormModel, dialog: { close(): void }): Promise<void> {
     const id = this.editing();
-    if (id) {
-      this.threatService.update(id, model);
-    } else {
-      this.threatService.create(model);
+    if (this.saving()) return;
+    this.saving.set(true);
+    this.saveError.set(null);
+    try {
+      if (id) {
+        await this.threatService.update(id, model);
+      } else {
+        await this.threatService.create(model);
+      }
+    } catch (error) {
+      this.saveError.set(describeWriteFailure(error, 'Could not save the threat'));
+      return;
+    } finally {
+      this.saving.set(false);
     }
     this.editing.set(null);
+    dialog.close();
   }
 
-  remove(id: string): void {
-    this.threatService.remove(id);
+  async remove(id: string): Promise<void> {
+    this.removeError.set(null);
+    try {
+      await this.threatService.remove(id);
+    } catch (error) {
+      this.removeError.set(describeWriteFailure(error, 'Could not delete the threat'));
+      return;
+    }
     if (this.editing() === id) this.editing.set(null);
   }
 }

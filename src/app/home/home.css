@@ -1,0 +1,5 @@
+@reference "../../styles.css";
+
+.home {
+  @apply grid gap-4 p-6;
+}

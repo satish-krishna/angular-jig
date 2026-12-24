@@ -1,5 +1,5 @@
 import { Component, input, output } from '@angular/core';
-import type { Hero } from '../../hero/hero.model';
+import type { Hero } from '../../hero/hero.schema';
 import { HlmAvatarImports } from '@spartan-ng/helm/avatar';
 import { HlmBadgeImports } from '@spartan-ng/helm/badge';
 import { HlmButtonImports } from '@spartan-ng/helm/button';

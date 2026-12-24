@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using StrictBff.AspNetCore.Configuration;
+using StrictBff.AspNetCore.Oidc;
 using StrictBff.AspNetCore.Security;
 using StrictBff.AspNetCore.Sessions;
 using Microsoft.Extensions.Options;
@@ -18,8 +19,14 @@ public static class BffApiPolicies
     public const string GuestAutoCreate = "GuestAutoCreate";
     public const string AuthenticatedOnly = "AuthenticatedOnly";
 
+    /// <summary>
+    /// Endpoint order of the /api refusal: after every listed API route (whatever its configured Order)
+    /// and before the SPA dev-server catch-all, which uses int.MaxValue.
+    /// </summary>
+    public const int RouteNotListedOrder = int.MaxValue - 1;
+
     internal const string UpstreamAccessTokenItemKey = "Bff.UpstreamAccessToken";
-    internal const string UpstreamGuestSessionItemKey = "Bff.UpstreamGuestSession";
+    internal const string UpstreamAppTokenItemKey = "Bff.UpstreamAppToken";
     internal const string BffEmittedSetCookiesItemKey = "Bff.EmittedSetCookies";
 }
 
@@ -56,7 +63,7 @@ public static class BffYarpConfiguration
                 builderContext.UseDefaultForwarders = false;
 
                 // Inbound hygiene: strip cookies, auth, internal BFF/guest headers, and client-supplied Forwarded headers.
-                builderContext.AddRequestTransform(async transformContext =>
+                builderContext.AddRequestTransform(transformContext =>
                 {
                     transformContext.ProxyRequest.Headers.Remove("Cookie");
                     transformContext.ProxyRequest.Headers.Authorization = null;
@@ -79,15 +86,18 @@ public static class BffYarpConfiguration
                     {
                         transformContext.ProxyRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
                         transformContext.ProxyRequest.Headers.TryAddWithoutValidation("X-Bff-Session-Kind", "authenticated");
-                        return;
+                        return ValueTask.CompletedTask;
                     }
 
-                    if (transformContext.HttpContext.Items.TryGetValue(BffApiPolicies.UpstreamGuestSessionItemKey, out var guestObj)
-                        && guestObj is BffSession guestSession)
+                    if (transformContext.HttpContext.Items.TryGetValue(BffApiPolicies.UpstreamAppTokenItemKey, out var appTokenObj)
+                        && appTokenObj is string appToken)
                     {
-                        var guestStrategy = transformContext.HttpContext.RequestServices.GetRequiredService<IGuestDownstreamAuthStrategy>();
-                        await guestStrategy.ApplyAsync(guestSession, transformContext.ProxyRequest, transformContext.CancellationToken);
+                        // Guests call as the BFF itself (ADR-0004): nothing identifying the guest goes downstream.
+                        transformContext.ProxyRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", appToken);
+                        transformContext.ProxyRequest.Headers.TryAddWithoutValidation("X-Bff-Session-Kind", "guest");
                     }
+
+                    return ValueTask.CompletedTask;
                 });
 
                 // Outbound hygiene: strip any Set-Cookie added by the downstream API while preserving BFF-emitted cookies.
@@ -225,73 +235,23 @@ public static class BffYarpConfiguration
         public BffProxyConfigProvider(IOptions<BffOptions> options)
         {
             var bffOptions = options.Value;
-            List<RouteConfig> routes;
-            if (bffOptions.ApiRoutes.Count > 0)
+            BffApiRouteValidator.Validate(bffOptions.ApiRoutes);
+
+            var routes = new List<RouteConfig>();
+            foreach (var r in bffOptions.ApiRoutes)
             {
-                routes = [];
-                foreach (var r in bffOptions.ApiRoutes)
+                routes.Add(new RouteConfig
                 {
-                    if (string.IsNullOrWhiteSpace(r.RouteId) || string.IsNullOrWhiteSpace(r.Path))
+                    RouteId = r.RouteId,
+                    ClusterId = "downstream-api",
+                    Order = r.Order,
+                    Match = new RouteMatch
                     {
-                        throw new InvalidOperationException("Each Bff:ApiRoutes entry must specify a non-empty RouteId and Path.");
-                    }
-
-                    if (!Enum.IsDefined(r.Policy))
-                    {
-                        throw new InvalidOperationException($"Unsupported BffApiPolicy '{r.Policy}' on route '{r.RouteId}'.");
-                    }
-
-                    routes.Add(new RouteConfig
-                    {
-                        RouteId = r.RouteId,
-                        ClusterId = "downstream-api",
-                        Order = r.Order,
-                        Match = new RouteMatch { Path = r.Path },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = r.Policy.ToString() },
-                    });
-                }
-            }
-            else
-            {
-                routes =
-                [
-                    new()
-                    {
-                        RouteId = "api-public",
-                        ClusterId = "downstream-api",
-                        Match = new RouteMatch { Path = "/api/public/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.AllowAnonymous) },
+                        Path = r.Path,
+                        Methods = BffApiRouteValidator.NormalizeMethods(r.Methods),
                     },
-                    new()
-                    {
-                        RouteId = "api-guest",
-                        ClusterId = "downstream-api",
-                        Match = new RouteMatch { Path = "/api/guest/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.GuestAutoCreate) },
-                    },
-                    new()
-                    {
-                        RouteId = "api-ops",
-                        ClusterId = "downstream-api",
-                        Match = new RouteMatch { Path = "/api/ops/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.GuestOrAuthenticated) },
-                    },
-                    new()
-                    {
-                        RouteId = "api-admin",
-                        ClusterId = "downstream-api",
-                        Match = new RouteMatch { Path = "/api/admin/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.AuthenticatedOnly) },
-                    },
-                    new()
-                    {
-                        RouteId = "api-default",
-                        ClusterId = "downstream-api",
-                        Order = 100,
-                        Match = new RouteMatch { Path = "/api/{**catch-all}" },
-                        Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = nameof(BffApiPolicy.AuthenticatedOnly) },
-                    },
-                ];
+                    Metadata = new Dictionary<string, string> { [BffApiPolicies.MetadataKey] = r.Policy.ToString() },
+                });
             }
 
             var clusters = new List<ClusterConfig>
@@ -312,7 +272,8 @@ public static class BffYarpConfiguration
                 {
                     RouteId = "spa-dev-proxy",
                     ClusterId = "spa-dev",
-                    Order = 1000,
+                    // Last of all: the unlisted-API refusal (BffApiPolicies.RouteNotListedOrder) must match /api first.
+                    Order = int.MaxValue,
                     Match = new RouteMatch { Path = "/{**catch-all}" },
                 });
 
@@ -432,6 +393,16 @@ public static class BffYarpConfiguration
                 if (session?.Kind == SessionKind.Authenticated)
                 {
                     var tokenResult = await lifecycle.EnsureFreshAccessTokenAsync(context, session, context.RequestAborted);
+                    if (tokenResult.RefreshUnavailable)
+                    {
+                        // The session is kept: this is the IdP being unreachable, not the user being signed out.
+                        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                        context.Response.Headers.RetryAfter = "5";
+                        context.Response.ContentType = "application/json";
+                        await context.Response.WriteAsJsonAsync(new { error = "token_refresh_unavailable" });
+                        return;
+                    }
+
                     if (!tokenResult.Success || string.IsNullOrEmpty(tokenResult.AccessToken))
                     {
                         await WriteUnauthorizedAsync(context, "session_expired", "anonymous");
@@ -447,7 +418,20 @@ public static class BffYarpConfiguration
                         session = await lifecycle.MarkGuestWrittenAsync(session, context.RequestAborted);
                     }
 
-                    context.Items[BffApiPolicies.UpstreamGuestSessionItemKey] = session;
+                    var appToken = await context.RequestServices
+                        .GetRequiredService<GuestAppTokenProvider>()
+                        .GetAccessTokenAsync(context.RequestAborted);
+                    if (appToken is null)
+                    {
+                        // The guest session is kept: the IdP refusing the BFF's own token is not the guest's fault.
+                        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                        context.Response.Headers.RetryAfter = "5";
+                        context.Response.ContentType = "application/json";
+                        await context.Response.WriteAsJsonAsync(new { error = "app_token_unavailable" });
+                        return;
+                    }
+
+                    context.Items[BffApiPolicies.UpstreamAppTokenItemKey] = appToken;
                 }
 
                 // Snapshot any Set-Cookie emitted by BffHost (e.g., lazy guest creation) before YARP copies downstream headers.

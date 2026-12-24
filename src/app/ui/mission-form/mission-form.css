@@ -1,5 +1,9 @@
 @reference "../../../styles.css";
 
-.mission-form__priority {
+.mission-form {
+  @apply grid gap-6;
+}
+
+.mission-form__switch {
   @apply flex items-center gap-2;
 }

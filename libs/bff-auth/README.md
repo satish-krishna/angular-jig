@@ -4,7 +4,7 @@ Drop-in Angular 20+ authentication client designed for [`StrictBff.AspNetCore`](
 
 ## Features
 
-- **Zero tokens in browser JS or Web Storage** — relies solely on the BFF's `HttpOnly`, `Secure`, `SameSite=Strict` `__Host-` session cookie.
+- **Zero tokens in browser JS or Web Storage** — relies solely on the BFF's `HttpOnly`, `Secure`, `SameSite=Strict` `__Host-Http-` session cookie.
 - **Single-call setup** via `provideBffAuth(...)` (registers `HttpClient` with `bffHttpInterceptor`, `provideAppInitializer`, and `BFF_AUTH_CONFIG`).
 - **Dual lazy & eager guest sessions** driven by the BFF's `GET /bff/session` `guestPolicy`.
 - **Functional route guards**: `requireAuthenticatedGuard` and `requireGuestOrAuthGuard`.
@@ -23,7 +23,6 @@ export const appConfig: ApplicationConfig = {
   providers: [
     provideBffAuth({
       signInRoute: '/sign-in',
-      allowLoopbackStandalone: true,
     }),
     provideRouter(routes),
   ],

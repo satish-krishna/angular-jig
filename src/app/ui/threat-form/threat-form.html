@@ -2,7 +2,12 @@
   <hlm-field-group>
     <hlm-field>
       <label hlmFieldLabel for="designation">{{ meta['designation'].label }}</label>
-      <input hlmInput id="designation" [formField]="threatForm.designation" [placeholder]="meta['designation'].placeholder ?? ''" />
+      <input
+        hlmInput
+        id="designation"
+        [formField]="threatForm.designation"
+        [placeholder]="meta['designation'].placeholder ?? ''"
+      />
       @for (error of threatForm.designation().errors(); track error) {
         <hlm-field-error [validator]="error.kind">{{ error.message }}</hlm-field-error>
       }
@@ -70,7 +75,12 @@
 
     <hlm-field>
       <label hlmFieldLabel for="location">{{ meta['location'].label }}</label>
-      <input hlmInput id="location" [formField]="threatForm.location" [placeholder]="meta['location'].placeholder ?? ''" />
+      <input
+        hlmInput
+        id="location"
+        [formField]="threatForm.location"
+        [placeholder]="meta['location'].placeholder ?? ''"
+      />
       @for (error of threatForm.location().errors(); track error) {
         <hlm-field-error [validator]="error.kind">{{ error.message }}</hlm-field-error>
       }
@@ -78,7 +88,12 @@
 
     <hlm-field>
       <label hlmFieldLabel for="firstSeenOn">{{ meta['firstSeenOn'].label }}</label>
-      <input hlmInput id="firstSeenOn" [formField]="threatForm.firstSeenOn" [placeholder]="meta['firstSeenOn'].placeholder ?? ''" />
+      <input
+        hlmInput
+        id="firstSeenOn"
+        [formField]="threatForm.firstSeenOn"
+        [placeholder]="meta['firstSeenOn'].placeholder ?? ''"
+      />
       @for (error of threatForm.firstSeenOn().errors(); track error) {
         <hlm-field-error [validator]="error.kind">{{ error.message }}</hlm-field-error>
       }
@@ -99,7 +114,7 @@
     </hlm-field>
 
     <hlm-field orientation="horizontal">
-      <button hlmBtn type="submit">{{ submitLabel() }}</button>
+      <button hlmBtn type="submit" [disabled]="saving()">{{ submitLabel() }}</button>
       <button hlmBtn type="button" variant="outline" (click)="cancel.emit()">Cancel</button>
     </hlm-field>
   </hlm-field-group>

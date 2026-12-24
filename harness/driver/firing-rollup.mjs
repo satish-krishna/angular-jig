@@ -3,7 +3,7 @@
 //
 // WHY THIS WAS REWRITTEN. The previous version reported one number -- total
 // rows -- and that number is wrong in three separate ways, each of which
-// inflates it. On the Hero Ops Console branch it printed "92 firing(s)". The
+// inflates it. On an earlier branch it printed "92 firing(s)". The
 // defensible figure was 6.
 //
 //   -15  rows written on an earlier day. The log is append-only and never

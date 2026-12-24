@@ -81,21 +81,32 @@ public static class StrictBffExtensions
         var runtimeOptions = app.Services.GetRequiredService<IOptions<BffOptions>>().Value;
         ValidateRuntimeOptions(runtimeOptions, app.Environment);
 
-        var forwardedHeadersOptions = new ForwardedHeadersOptions
+        // Forwarded headers rewrite Connection.RemoteIpAddress, which keys every per-client limit, so
+        // they are read only from a proxy the deployment names. ForwardedHeadersMiddleware trusts every
+        // sender when both of its lists are empty, so with no Bff:KnownProxies and no Bff:KnownNetworks
+        // it is not added at all.
+        if (runtimeOptions.KnownProxies.Count > 0 || runtimeOptions.KnownNetworks.Count > 0)
         {
-            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
-        };
-        forwardedHeadersOptions.KnownIPNetworks.Clear();
-        forwardedHeadersOptions.KnownProxies.Clear();
-        foreach (var proxyIp in runtimeOptions.KnownProxies)
-        {
-            if (IPAddress.TryParse(proxyIp, out var parsed))
+            var forwardedHeadersOptions = new ForwardedHeadersOptions
             {
-                forwardedHeadersOptions.KnownProxies.Add(parsed);
+                ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+                ForwardLimit = runtimeOptions.ForwardLimit,
+            };
+            forwardedHeadersOptions.KnownIPNetworks.Clear();
+            forwardedHeadersOptions.KnownProxies.Clear();
+            foreach (var proxyIp in runtimeOptions.KnownProxies)
+            {
+                forwardedHeadersOptions.KnownProxies.Add(IPAddress.Parse(proxyIp));
             }
+
+            foreach (var network in runtimeOptions.KnownNetworks)
+            {
+                forwardedHeadersOptions.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+            }
+
+            app.UseForwardedHeaders(forwardedHeadersOptions);
         }
 
-        app.UseForwardedHeaders(forwardedHeadersOptions);
         app.UseMiddleware<SecurityHeadersMiddleware>();
         app.UseMiddleware<PathNormalizationAndCookieHygieneMiddleware>();
         app.UseRouting();
@@ -106,6 +117,19 @@ public static class StrictBffExtensions
 
     private static void ValidateRuntimeOptions(BffOptions options, IWebHostEnvironment environment)
     {
+        foreach (var (key, name) in new[]
+        {
+            ("Bff:CookieSessionName", options.CookieSessionName),
+            ("Bff:CookieTxPrefix", options.CookieTxPrefix),
+        })
+        {
+            if (string.IsNullOrEmpty(name) || !name.StartsWith(BffCookieService.RequiredPrefix, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"{key} is '{name}'; it must start with '{BffCookieService.RequiredPrefix}' (RFC 10017 section 6.1), so browsers refuse to let page script set the cookie.");
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(options.PublicOrigin))
         {
             if (!Uri.TryCreate(options.PublicOrigin, UriKind.Absolute, out var originUri)
@@ -116,13 +140,65 @@ public static class StrictBffExtensions
             }
         }
 
-        if (!environment.IsDevelopment()
-            && options.Oidc.RequireHttpsMetadata
-            && string.Equals(options.Oidc.ClientSecret, "bff-dev-secret-change-in-prod", StringComparison.Ordinal))
+        foreach (var proxyIp in options.KnownProxies)
         {
-            throw new InvalidOperationException("Bff:Oidc:ClientSecret must not use the development placeholder secret in non-Development environments.");
+            if (!IPAddress.TryParse(proxyIp, out _))
+            {
+                throw new InvalidOperationException(
+                    $"Bff:KnownProxies holds '{proxyIp}', which is not an IP address. Each entry must be the exact address of a trusted reverse proxy.");
+            }
+        }
+
+        foreach (var network in options.KnownNetworks)
+        {
+            if (!network.Contains('/') || !System.Net.IPNetwork.TryParse(network, out _))
+            {
+                throw new InvalidOperationException(
+                    $"Bff:KnownNetworks holds '{network}', which is not a network in CIDR form such as 10.240.0.0/16.");
+            }
+        }
+
+        if (options.ForwardLimit < 1)
+        {
+            throw new InvalidOperationException($"Bff:ForwardLimit is {options.ForwardLimit}; it must be at least 1.");
+        }
+
+        ValidateClientAuthentication(options.Oidc, environment);
+        BffApiRouteValidator.Validate(options.ApiRoutes);
+    }
+
+    /// <summary>
+    /// The BFF is always a confidential client (RFC 10017 section 6.1.3.1). Client authentication is
+    /// validated here in one place so another method (for example private_key_jwt) can be added
+    /// alongside client_secret without touching the callers.
+    /// </summary>
+    private static void ValidateClientAuthentication(OidcOptions oidc, IWebHostEnvironment environment)
+    {
+        if (string.IsNullOrWhiteSpace(oidc.ClientSecret))
+        {
+            throw new InvalidOperationException(
+                "Bff:Oidc:ClientSecret is required: the BFF must authenticate to the identity provider as a confidential client in every environment.");
+        }
+
+        if (environment.IsDevelopment())
+        {
+            return;
+        }
+
+        if (string.Equals(oidc.ClientSecret, DevPlaceholderClientSecret, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "Bff:Oidc:ClientSecret must not use the development placeholder secret in non-Development environments.");
+        }
+
+        if (!oidc.RequireHttpsMetadata)
+        {
+            throw new InvalidOperationException(
+                "Bff:Oidc:RequireHttpsMetadata must be true in non-Development environments.");
         }
     }
+
+    private const string DevPlaceholderClientSecret = "bff-dev-secret-change-in-prod";
 
     public static WebApplication MapStrictBff(this WebApplication app)
     {
@@ -130,6 +206,7 @@ public static class StrictBffExtensions
 
         app.MapBffEndpoints();
         app.MapBffReverseProxy();
+        app.MapRouteNotListed();
 
         if (string.IsNullOrWhiteSpace(runtimeOptions.SpaDevServerUrl))
         {
@@ -185,7 +262,9 @@ public static class StrictBffExtensions
     {
         services.AddDataProtection();
         services.TryAddSingleton(TimeProvider.System);
-        services.AddHttpClient(OidcClientService.BackchannelHttpClientName);
+        services.AddHttpClient(OidcClientService.BackchannelHttpClientName)
+            .ConfigureHttpClient((sp, client) =>
+                client.Timeout = sp.GetRequiredService<IOptions<BffOptions>>().Value.Oidc.BackchannelTimeout);
 
         services.TryAddSingleton<ISessionStore, InMemorySessionStore>();
         services.TryAddSingleton<IAuthTransactionStore, InMemoryAuthTransactionStore>();
@@ -193,10 +272,9 @@ public static class StrictBffExtensions
         services.TryAddSingleton<ISessionRefreshLock, KeyedSemaphoreSessionRefreshLock>();
         services.TryAddSingleton<ITokenProtector, DataProtectionTokenProtector>();
         services.TryAddSingleton<BffCookieService>();
-        services.TryAddSingleton<GuestJwtSigningKeyProvider>();
         services.TryAddSingleton<GuestCreationRateLimiter>();
         services.TryAddSingleton<OidcClientService>();
-        services.TryAddSingleton<IGuestDownstreamAuthStrategy, SignedGuestJwtAuthStrategy>();
+        services.TryAddSingleton<GuestAppTokenProvider>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IGuestUpgradeHandler, DefaultGuestUpgradeHandler>());
         services.TryAddScoped<SessionLifecycleService>();
         services.TryAddScoped<ISessionDataService, SessionDataService>();

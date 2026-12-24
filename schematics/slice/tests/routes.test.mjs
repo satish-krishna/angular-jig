@@ -4,23 +4,23 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { addRoute, RoutesError } = require('../lib/routes.cjs');
 
-const route = { path: 'missions', importPath: './missions/missions', className: 'Missions' };
+const route = { path: 'books', importPath: './books/books', className: 'Books' };
 const BLOCK = `  {
-    path: 'missions',
-    loadComponent: () => import('./missions/missions').then((m) => m.Missions),
+    path: 'books',
+    loadComponent: () => import('./books/books').then((m) => m.Books),
   },`;
 
 describe('addRoute', () => {
   it('adds nothing when another path already loads the same component, and names that path', () => {
     const src =
-      "export const routes: Routes = [\n  {\n    path: 'roster',\n    loadComponent: () => import('./missions/missions').then((m) => m.Missions),\n  },\n];\n";
+      "export const routes: Routes = [\n  {\n    path: 'roster',\n    loadComponent: () => import('./books/books').then((m) => m.Books),\n  },\n];\n";
     const out = addRoute(src, route);
     expect(out).toEqual({ source: src, added: false, existingPath: 'roster' });
   });
 
   it('still adds the route when only a different component is loaded', () => {
     const src =
-      "export const routes: Routes = [\n  {\n    path: 'roster',\n    loadComponent: () => import('./missions-old/missions').then((m) => m.Missions),\n  },\n];\n";
+      "export const routes: Routes = [\n  {\n    path: 'roster',\n    loadComponent: () => import('./books-old/books').then((m) => m.Books),\n  },\n];\n";
     expect(addRoute(src, route).added).toBe(true);
   });
 
@@ -34,7 +34,7 @@ describe('addRoute', () => {
   it('adds the missing comma when the last element has none', () => {
     const src = "export const routes: Routes = [\n  { path: 'a', component: A }\n];\n";
     const out = addRoute(src, route);
-    expect(out.source).toContain("{ path: 'a', component: A },\n  {\n    path: 'missions',");
+    expect(out.source).toContain("{ path: 'a', component: A },\n  {\n    path: 'books',");
     expect(out.source).not.toContain('},,');
   });
 
@@ -46,12 +46,12 @@ describe('addRoute', () => {
   it('keeps a catch-all route last', () => {
     const src = "export const routes: Routes = [\n  { path: 'a', component: A },\n  { path: '**', redirectTo: '' },\n];\n";
     const out = addRoute(src, route).source;
-    expect(out.indexOf("path: 'missions'")).toBeLessThan(out.indexOf("path: '**'"));
-    expect(out.indexOf("path: 'missions'")).toBeGreaterThan(out.indexOf("path: 'a'"));
+    expect(out.indexOf("path: 'books'")).toBeLessThan(out.indexOf("path: '**'"));
+    expect(out.indexOf("path: 'books'")).toBeGreaterThan(out.indexOf("path: 'a'"));
   });
 
   it('does nothing when the path already has a route', () => {
-    const src = "export const routes: Routes = [\n  { path: 'missions', component: M },\n];\n";
+    const src = "export const routes: Routes = [\n  { path: 'books', component: M },\n];\n";
     const out = addRoute(src, route);
     expect(out.added).toBe(false);
     expect(out.source).toBe(src);
@@ -59,7 +59,7 @@ describe('addRoute', () => {
 
   it('ignores the word routes inside strings and comments, and finds the real array', () => {
     const src = "// const routes = [ nope ]\nconst note = 'const routes = [x]';\nexport const routes: Routes = [\n  { path: 'a', component: A },\n];\n";
-    expect(addRoute(src, route).source).toContain("path: 'missions'");
+    expect(addRoute(src, route).source).toContain("path: 'books'");
   });
 
   it.each([

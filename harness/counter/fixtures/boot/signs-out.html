@@ -1,0 +1,9 @@
+<!doctype html><meta name="viewport" content="width=device-width">
+<!--
+  Boot fixture: a Sign out control that throws when clicked. The real one ends the session, and a
+  sweep that clicks it signs the gate out of every route that follows. Expected: zero failures,
+  because the sweep leaves Sign out alone.
+-->
+<body><main><h1>Hero Ops</h1><button type="button" aria-label="Sign out" id="out">Out</button>
+<script>document.getElementById('out').addEventListener('click', () => { throw new Error('signed out by the sweep'); });</script>
+</main></body>

@@ -40,3 +40,39 @@ test('a page that throws only on interaction is caught by the sweep', async () =
 test('and is INVISIBLE without the sweep, which is why the sweep exists', async () => {
   expect(await boot('throws-on-click.html', { interact: false })).toEqual([]);
 }, 60000);
+
+test('the sweep never clicks Sign out, which would end the session for every later route', async () => {
+  expect(await boot('signs-out.html')).toEqual([]);
+}, 60000);
+
+test('a route is opened through the authenticate step, which runs before the page loads', async () => {
+  const srv = await serveStatic(fixtures, { spaFallback: false });
+  const browser = await launchChromium();
+  try {
+    const calls = [];
+    const { failures } = await assertBoots({
+      origin: srv.origin,
+      routes: ['clean.html', 'clean.html'],
+      browser,
+      authenticate: async (page) => { calls.push(page.url()); },
+    });
+    expect(failures).toEqual([]);
+    expect(calls).toEqual(['about:blank', 'about:blank']);
+  } finally {
+    await browser.close();
+    await srv.close();
+  }
+}, 60000);
+
+test('a failure is labelled with the pass that produced it', async () => {
+  const srv = await serveStatic(fixtures, { spaFallback: false });
+  const browser = await launchChromium();
+  try {
+    const { failures } = await assertBoots({ origin: srv.origin, routes: ['throws-on-load.html'], browser, label: 'guest' });
+    expect(failures.length).toBeGreaterThanOrEqual(1);
+    expect(failures.every((f) => f.pass === 'guest')).toBe(true);
+  } finally {
+    await browser.close();
+    await srv.close();
+  }
+}, 60000);

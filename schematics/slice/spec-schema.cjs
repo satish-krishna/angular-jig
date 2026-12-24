@@ -42,8 +42,8 @@ const ID_STRING = /^[0-9]{1,6}$/;
 /** Field names that would collide with the generated `id` or with object internals. */
 const RESERVED_FIELDS = new Set(['id', 'constructor', 'prototype', 'hasOwnProperty', 'toString', 'valueOf']);
 
-const entityName = z.string().max(40).regex(ENTITY, 'must be PascalCase, e.g. Mission or ThreatReport');
-const pluralName = z.string().max(40).regex(PLURAL, 'must be lowercase kebab-case, e.g. missions or threat-reports');
+const entityName = z.string().max(40).regex(ENTITY, 'must be PascalCase, e.g. Book or LoanRequest');
+const pluralName = z.string().max(40).regex(PLURAL, 'must be lowercase kebab-case, e.g. books or loan-requests');
 const fieldName = z
   .string()
   .max(40)
@@ -126,7 +126,7 @@ const column = z.strictObject({
 const manage = z.strictObject({
   icon: iconName,
   createLabel: labelText,
-  createRoute: z.string().max(60).regex(APP_PATH, 'must be an app path such as /recruit').optional(),
+  createRoute: z.string().max(60).regex(APP_PATH, 'must be an app path such as /new-loan').optional(),
   columns: z.array(column).min(1).max(8),
   search: z.array(fieldName).min(1).max(4),
   filters: z

@@ -3,8 +3,6 @@ import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 import {
   AuthSessionService,
-  BFF_AUTH_CONFIG,
-  DEFAULT_BFF_AUTH_CONFIG,
   normalizeLocalReturnUrl,
   type BffSessionResponse,
 } from '../index';
@@ -15,7 +13,7 @@ function createMockDocument(hostname: string, fetchImpl: typeof fetch, assignSpy
       fetch: fetchImpl,
       location: {
         hostname,
-        pathname: '/dashboard',
+        pathname: '/overview',
         search: '',
         assign: assignSpy,
       },
@@ -93,39 +91,25 @@ describe('@angular-jig/bff-auth AuthSessionService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('enters standalone mode only when opted-in on loopback, and fails closed on non-loopback hosts', async () => {
-    const htmlFetch = vi.fn<typeof fetch>().mockResolvedValue(
+  it('on loopback with no BFF session the app is signed out', async () => {
+    // A static server answers /bff/session with the SPA's index.html. There is no session to preview,
+    // so the app is signed out and says the BFF is unavailable, on loopback exactly as anywhere else.
+    const htmlFetch = vi.fn<typeof fetch>().mockImplementation(async () =>
       new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } }),
     );
 
-    TestBed.configureTestingModule({
-      providers: [
-        { provide: DOCUMENT, useValue: createMockDocument('127.0.0.1', htmlFetch) },
-        {
-          provide: BFF_AUTH_CONFIG,
-          useValue: { ...DEFAULT_BFF_AUTH_CONFIG, allowLoopbackStandalone: true },
-        },
-      ],
-    });
-    const localService = TestBed.inject(AuthSessionService);
-    await localService.bootstrap();
-    expect(localService.isStandalone()).toBe(true);
-
-    TestBed.resetTestingModule();
-    TestBed.configureTestingModule({
-      providers: [
-        { provide: DOCUMENT, useValue: createMockDocument('prod.heroops.example', htmlFetch) },
-        {
-          provide: BFF_AUTH_CONFIG,
-          useValue: { ...DEFAULT_BFF_AUTH_CONFIG, allowLoopbackStandalone: true },
-        },
-      ],
-    });
-    const prodService = TestBed.inject(AuthSessionService);
-    await prodService.bootstrap();
-    expect(prodService.isStandalone()).toBe(false);
-    expect(prodService.isAnonymous()).toBe(true);
-    expect(prodService.bffUnavailable()).toBe(true);
+    for (const hostname of ['127.0.0.1', 'localhost', 'prod.example.com']) {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [{ provide: DOCUMENT, useValue: createMockDocument(hostname, htmlFetch) }],
+      });
+      const service = TestBed.inject(AuthSessionService);
+      await service.bootstrap();
+      expect(service.isAuthenticated()).toBe(false);
+      expect(service.isGuest()).toBe(false);
+      expect(service.isAnonymous()).toBe(true);
+      expect(service.bffUnavailable()).toBe(true);
+    }
   });
 
   it('navigates to /bff/login with normalized local returnUrl and rejects encoded backslashes/control chars', () => {
@@ -136,14 +120,23 @@ describe('@angular-jig/bff-auth AuthSessionService', () => {
       providers: [{ provide: DOCUMENT, useValue: createMockDocument('app.example.com', fetchMock, assignSpy) }],
     });
     const service = TestBed.inject(AuthSessionService);
-    service.login('/recruit');
-    expect(assignSpy).toHaveBeenCalledWith('/bff/login?returnUrl=%2Frecruit');
+    service.login('/profile');
+    expect(assignSpy).toHaveBeenCalledWith('/bff/login?returnUrl=%2Fprofile');
 
     expect(normalizeLocalReturnUrl('https://evil.example')).toBe('/');
     expect(normalizeLocalReturnUrl('//evil.example')).toBe('/');
     expect(normalizeLocalReturnUrl('/%5Cevil.example')).toBe('/');
     expect(normalizeLocalReturnUrl('/bad%0Aline')).toBe('/');
-    expect(normalizeLocalReturnUrl('/missions?tab=1')).toBe('/missions?tab=1');
+    expect(normalizeLocalReturnUrl('/reports?tab=1')).toBe('/reports?tab=1');
+  });
+
+  it('rejects returnUrl values with dot segments, which a browser resolves to a path starting with //', () => {
+    for (const value of ['/.//evil.example', '/%2e//evil.example', '/..//evil.example', '/a/%2E%2E//evil.example', '/a/.']) {
+      expect(normalizeLocalReturnUrl(value), value).toBe('/');
+    }
+    for (const value of ['/files/report.v2', '/.well-known/x', '/a/...', '/search?q=../x', '/page#./section']) {
+      expect(normalizeLocalReturnUrl(value), value).toBe(value);
+    }
   });
 
   it('stores, reads, and removes session key/value items using BFF-configured modes', async () => {

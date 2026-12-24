@@ -1,7 +1,8 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { describeWriteFailure } from '../data/write-error';
 import { HeroService } from '../hero/hero.service';
-import { type HeroFormModel } from '../hero/hero.schema';
+import type { HeroFormModel } from '../hero/hero.schema';
 
 @Injectable()
 export class RecruitViewModel {
@@ -18,9 +19,24 @@ export class RecruitViewModel {
     bio: '',
   };
 
-  createHero(data: HeroFormModel) {
-    const hero = this.heroService.create(data);
-    this.router.navigate(['/detail', hero.id]);
+  /** True while the create request is in flight: a second submit is ignored and the form disables its button. */
+  readonly saving = signal(false);
+
+  /** Why the last recruit failed, or null. The screen stays put while it is set. */
+  readonly error = signal<string | null>(null);
+
+  async createHero(data: HeroFormModel): Promise<void> {
+    if (this.saving()) return;
+    this.saving.set(true);
+    this.error.set(null);
+    try {
+      const hero = await this.heroService.create(data);
+      await this.router.navigate(['/detail', hero.id]);
+    } catch (error) {
+      this.error.set(describeWriteFailure(error, 'Could not recruit the hero'));
+    } finally {
+      this.saving.set(false);
+    }
   }
 
   cancel() {

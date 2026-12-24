@@ -19,6 +19,8 @@ Structure the Angular BFF client layer to satisfy both the 28-rule constitution 
 
 ### 1. Constitution-compliant Angular auth layer
 
+> **Partly superseded.** `isStandalone` and the "and local loopback `standalone`" clauses of the two guards below were removed with the standalone mode (see decision 2). Today the guards allow `authenticated` (`requireAuthenticatedGuard`) or `guest` and `authenticated` (`requireGuestOrAuthGuard`), and nothing else. The rest of this decision stands. The text below is the historical record.
+
 - **`src/app/auth/auth-session.service.ts`** (singleton service):
   - Holds private writable signals (`#state`, `#justLoggedOut`) and exposes readonly computed signals (`kind`, `isAuthenticated`, `isGuest`, `isAnonymous`, `isStandalone`, `user`, `guestPolicy`).
   - Uses native `fetch('/bff/session', { headers: { 'X-CSRF': '1', Accept: 'application/json' } })` inside `bootstrap()` (registered via `provideAppInitializer` in `src/app/app.config.ts`) so it can inspect `response.status` and `Content-Type` cleanly without throwing JSON parse console errors.
@@ -37,6 +39,8 @@ Structure the Angular BFF client layer to satisfy both the 28-rule constitution 
   - Any new icons (such as login/logout/user icons from `@ng-icons/lucide`) are registered in `provideIcons(...)` in `src/app/app.config.ts` and rendered via standalone `NgIcon`.
 
 ### 2. Loopback-only `standalone` mode for the untouched Playwright harness (fail-closed elsewhere)
+
+> **Superseded.** The standalone mode, its config options (`allowLoopbackStandalone`, `standaloneDisplayName`, `standaloneSubtext`) and `isStandalone` were removed when the sample screens moved onto the API. On loopback with no BFF session the app is signed out, exactly as on any other host. The text below is the historical record.
 
 When `AuthSessionService.bootstrap()` calls `GET /bff/session`:
 

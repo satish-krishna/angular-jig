@@ -14,9 +14,9 @@ const probeDir = join(repoRoot, 'src', 'app', 'zz-r2g-probe');
 const probeForm = join(repoRoot, 'src', 'app', 'ui', 'zz-r2g-probe-form');
 const specsDir = join(repoRoot, 'specs');
 const probeSpec = join(specsDir, 'zz-r2g-probe.json');
-const heroSpec = join(specsDir, 'hero.json');
+// An entity name the repo's own specs will never use: this test writes and then deletes its spec.
+const probeEntitySpec = join(specsDir, 'zz-r2g-entity.json');
 const hadSpecsDir = existsSync(specsDir);
-const hadHeroSpec = existsSync(heroSpec);
 const withSpec = (file) => {
   mkdirSync(specsDir, { recursive: true });
   writeFileSync(file, '{}\n');
@@ -36,7 +36,7 @@ const clean = () => {
   rmSync(probeDir, { recursive: true, force: true });
   rmSync(probeForm, { recursive: true, force: true });
   rmSync(probeSpec, { force: true });
-  if (!hadHeroSpec) rmSync(heroSpec, { force: true });
+  rmSync(probeEntitySpec, { force: true });
   if (!hadSpecsDir) rmSync(specsDir, { recursive: true, force: true });
 };
 
@@ -56,7 +56,8 @@ describe('route-to-generator, the markers', { timeout: 30000 }, () => {
   it('knows which paths the generator owns', () => {
     expect(ownerOf('src/app/hero/hero.model.ts')).toEqual({ kind: 'entity', entity: 'hero' });
     expect(ownerOf('src/app/domain/hero.schema.ts')).toEqual({ kind: 'entity', entity: 'hero' });
-    expect(ownerOf('src/app/hero/hero-example-data.ts')).toEqual({ kind: 'entity', entity: 'hero' });
+    // The generator no longer emits an example-data file (the examples became server seed data), so it is not owned.
+    expect(ownerOf('src/app/hero/hero-example-data.ts')).toBeNull();
     expect(ownerOf('src/app/ui/status-note-form/status-note-form.html')).toEqual({ kind: 'form', entity: 'status-note' });
     expect(ownerOf('src/app/heroes/heroes.view-model.ts')).toBeNull();
     expect(ownerOf('src/app/forms/zod-meta.ts')).toBeNull();
@@ -80,9 +81,14 @@ describe('route-to-generator, PreToolUse Write', { timeout: 30000 }, () => {
 
   it('denies every generator-owned entity name', () => {
     withSpec(probeSpec);
-    for (const f of ['zz-r2g-probe.schema.ts', 'zz-r2g-probe-example-data.ts']) {
+    for (const f of ['zz-r2g-probe.schema.ts']) {
       expect(run(write(join(probeDir, f))).status, f).toBe(2);
     }
+  });
+
+  it('does not deny an example-data file: the generator no longer emits one', () => {
+    withSpec(probeSpec);
+    expect(run(write(join(probeDir, 'zz-r2g-probe-example-data.ts'))).status).toBe(0);
   });
 
   it('allows hand-written services and their specs (ruling R1)', () => {
@@ -136,17 +142,17 @@ describe('route-to-generator, PreToolUse Write', { timeout: 30000 }, () => {
 
 describe('route-to-generator, ownership needs a spec (ruling R4)', { timeout: 30000 }, () => {
   it('allows hand-written files of entities without a spec', () => {
-    for (const f of ['src/app/recruit/recruit.schema.ts', 'src/app/domain/mission.model.ts', 'src/app/ui/recruit-form/recruit-form.ts']) {
+    for (const f of ['src/app/recruit/recruit.schema.ts', 'src/app/domain/dossier.model.ts', 'src/app/ui/recruit-form/recruit-form.ts']) {
       expect(run(write(join(repoRoot, f))).status, f).toBe(0);
     }
   });
 
   it('still denies the entity of an existing spec under any folder', () => {
-    withSpec(heroSpec);
-    for (const f of ['src/app/zz-r2g-probe/hero.model.ts', 'src/app/domain/hero.model.ts', 'src/app/ui/hero-form/zz-probe.ts']) {
+    withSpec(probeEntitySpec);
+    for (const f of ['src/app/zz-r2g-probe/zz-r2g-entity.model.ts', 'src/app/domain/zz-r2g-entity.model.ts', 'src/app/ui/zz-r2g-entity-form/zz-probe.ts']) {
       const r = run(write(join(repoRoot, f)));
       expect(r.status, f).toBe(2);
-      expect(r.stderr, f).toContain('specs/hero.json');
+      expect(r.stderr, f).toContain('specs/zz-r2g-entity.json');
     }
   });
 

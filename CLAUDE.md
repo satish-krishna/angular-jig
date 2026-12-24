@@ -1,5 +1,16 @@
 You are an expert in TypeScript, Angular, and scalable web application development. You write functional, maintainable, performant, and accessible code following Angular and TypeScript best practices.
 
+## What this repository is for
+
+angular-jig is a reusable application template: the owner starts every new application by cloning it. Judge every change by what happens in the first hour after `git clone`:
+
+- One command must run the whole stack for real (SPA, BFF, local identity provider, sample API), with no Docker and no faked sign-in.
+- Every auth flow (sign-in, guest, guest-to-authenticated upgrade, sign-out, data through the BFF) must run in the app itself, not only in tests.
+- Sample code (the entities and screens `samples.json` lists, and the `Bff:ApiRoutes` the generator wrote for them) must be removable without breaking auth wiring, gates or the build. `npm run check:removable` deletes every sample in a scratch copy and runs the board there. Never couple infrastructure to a sample.
+- Data goes through the BFF to `AppApi` (`bff/src/AppApi`), the application's own .NET API, never through an in-memory service. A new entity arrives as a full vertical slice from `ng generate slice`; its server types are derived from the zod schema, so there is no C# to keep in step by hand. The reasoning is in [ADR-0006](docs/adr/0006-app-api-and-generated-contracts.md).
+
+The BFF lives in `bff/` and has its own [bff/CLAUDE.md](bff/CLAUDE.md): its invariants, test-first method and done-means checks. Read it before changing anything under `bff/` or `libs/bff-auth/`. `node bff/scripts/dev-stack.mjs` runs the whole stack.
+
 ## TypeScript Best Practices
 
 - Use strict type checking
@@ -21,7 +32,7 @@ You are an expert in TypeScript, Angular, and scalable web application developme
 
 - It MUST pass all AXE checks.
 - It MUST follow all WCAG AA minimums, including focus management, color contrast, and ARIA attributes.
-- Every icon-only control needs an accessible name, and it should identify the record rather than repeat a generic verb: `[attr.aria-label]="'Edit ' + hero.name"`. Check first whether the primitive already supplies one — several render an `sr-only` span, and an explicit `aria-label` silently overrides it rather than adding to it.
+- Every icon-only control needs an accessible name, and it should identify the record rather than repeat a generic verb: `[attr.aria-label]="'Edit ' + item.name"`. Check first whether the primitive already supplies one — several render an `sr-only` span, and an explicit `aria-label` silently overrides it rather than adding to it.
 - Heading level is a document-outline decision, not a component decision. `hlmCardTitle` is an attribute directive that attaches to any element, and the `<h3>` in spartan's examples is a placeholder. Pick the level the page needs; never skip one.
 - Colour tokens are checked mechanically by `npm run check:contrast`. Text pairs must clear 4.5:1 and the focus ring 3:1, in both themes. A design document is not exempt: the palette that shipped at 2.80:1 came from a spec nobody had run the arithmetic on.
 
@@ -71,7 +82,13 @@ npm run check:interaction # every overlay opens, closes, logs nothing
 npm run check:responsive # 375 / 768 / 1280
 npm run check:contrast   # WCAG AA over the design tokens
 npm run check:wiring     # no orphaned members
+npm run check:contracts  # every committed JSON Schema contract matches its zod schema (also part of lint)
+npm run check:removable  # delete every sample in a scratch copy, run the board there (slow: about 4 minutes)
 ```
+
+The UI gates (`check:boot`, `check:interaction`, `check:responsive`, and `check:removable`) start the real stack, not a static server: DevIdp, `AppApi` on a throwaway database and `BffHost` serving the build, with a DevIdp sign-in in Playwright. They need .NET 10 and cost about 2.5 to 3 minutes each. `check:boot` builds into `dist/boot-check` itself; `check:interaction` and `bff/scripts/check-csp-nonces.mjs` need `npm run build` and `dotnet build bff/BffHost.sln -c Release` first. Never run two gates that start the stack at once: they share ports 5001, 5002 and 5100.
+
+Never import a zod schema into the eager bundle (the app shell, guards, anything in the initial chunk). `src/app/zod-config.ts` sets zod's `jitless` mode from an app initializer, and a schema constructed before it runs probes `new Function` and logs a CSP `unsafe-eval` violation. Schemas belong in lazy feature code.
 
 Know what each one cannot see. `check:boot` renders and never clicks, so it cannot exercise a dialog, a select or a tab panel. jsdom cannot drive a CDK overlay at all, so no unit test in this repo opens one. A drift counter measures the conformance of code that exists and is blind to code that was never written. When a test and a defect are on opposite sides of a boundary — a template that fails to call a ViewModel method, say — a test that calls the method directly will pass forever. Make the test cross the seam, and prove it by watching it fail before you trust it.
 
@@ -99,7 +116,7 @@ The `spartan-ui` MCP server is configured and running. Use it. Reading a Helm fi
 This is not a style preference. Every fatal runtime defect this repo has measured came from composing a primitive from its source rather than its documentation.
 
 - Follow the `house-style` skill (`.claude/skills/house-style`) for layout and stylesheets, on top of the SpartanNG (`spartan` skill) docs. In short: every component is a `.ts`/`.html`/`.css` triad; template classes are BEM names only, and Tailwind lives in the component stylesheet through `@apply`, layout utilities only (a primitive's look changes in `libs/ui`, as a variant); grid for regions, flex for inline runs, never nest flex to fake a grid.
-- An entity's domain (model, zod schema, service, example data), its form and its manage screen are generated, not hand-written. Follow the `slice-generator` skill (`.claude/skills/slice-generator`): write `specs/<entity>.json`, check it with `npm run validate:spec -- specs/<entity>.json`, then `ng generate slice --spec specs/<entity>.json`.
+- An entity's domain (zod schema, HTTP service, server module, seed data and contract), its form and its manage screen are generated, not hand-written. Follow the `slice-generator` skill (`.claude/skills/slice-generator`): write `specs/<entity>.json`, check it with `npm run validate:spec -- specs/<entity>.json`, then `ng generate slice --spec specs/<entity>.json`.
 
 ## Templates
 

@@ -2,7 +2,7 @@
 // utilities each class applies, and which classes the selectors name.
 // Nesting is resolved the way native CSS resolves it (`&` is the parent
 // selector, descendant otherwise). Native CSS cannot append text to `&`, so
-// a Sass-style `.roster { &__row { ... } }` styles nothing in the browser:
+// a Sass-style `.panel { &__row { ... } }` styles nothing in the browser:
 // such a rule, and everything nested in it, maps no utilities and names no
 // class here either, and is reported in brokenNesting instead.
 import postcss from 'postcss';

@@ -1,0 +1,41 @@
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning"
+    }
+  },
+  "AllowedHosts": "localhost;127.0.0.1",
+  "Bff": {
+    "FetchMetadata": "FailClosed",
+    "EnableHsts": true,
+    "EnableRpInitiatedLogout": true,
+    "PostLogoutRedirectPath": "/signed-out",
+    "DownstreamApiBaseUrl": "https://localhost:5002",
+    "ApiRoutes": [
+      { "RouteId": "api-public-ping", "Path": "/api/public/ping", "Methods": ["GET"], "Policy": "AllowAnonymous" },
+      { "RouteId": "api-me", "Path": "/api/me", "Methods": ["GET"], "Policy": "GuestOrAuthenticated" }
+    ],
+    "Oidc": {
+      "Authority": "http://localhost:8080/realms/bff-dev",
+      "ClientId": "angular-jig-bff",
+      "ClientSecret": "",
+      "CallbackPath": "/bff/callback",
+      "Scopes": ["openid", "profile", "email", "offline_access"],
+      "AllowedJwtAlgorithms": ["RS256", "ES256", "PS256"],
+      "RequireHttpsMetadata": true,
+      "IncludeLogoutHint": true
+    },
+    "SessionData": {
+      "ClientAllowedKeys": {
+        "guest-drafts": "Mutable"
+      }
+    },
+    "Guest": {
+      "Enabled": true,
+      "Mode": "Lazy",
+      "AutoCreateOnApiWrite": true,
+      "MaxLiveGuestSessions": 10000
+    }
+  }
+}
