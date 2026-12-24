@@ -102,6 +102,15 @@ describe('zod as the source of the server contract', () => {
     expect(contract.write.additionalProperties).toBe(false);
   });
 
+  it('every free-text field carries a length limit, so the contract bounds what a write can store', async () => {
+    const contract = JSON.parse((await generateFixture('book')).get('bff/src/AppApi/Contracts/book.schema.json'));
+    expect(contract.write.properties.title.maxLength).toBe(200);
+    expect(contract.write.properties.author.maxLength).toBe(200);
+    expect(contract.write.properties.blurb.maxLength).toBe(2000);
+    expect(contract.schema.properties.title.maxLength).toBe(200);
+    expect(contract.schema.properties.blurb.maxLength).toBe(2000);
+  });
+
   // The contract JSON is built in memory from the spec; the schema file is TypeScript. Two descriptions of
   // one shape would drift, so run the real export over the emitted files and demand it agrees byte for byte.
   /** Emit a spec's files into a scratch workspace and run the real `contracts.mjs --check` over them. */

@@ -11,6 +11,7 @@
       "name": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Full Name",
         "control": "text",
         "placeholder": "Member name"
@@ -93,6 +94,7 @@
       "city": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "City",
         "control": "text",
         "placeholder": "City of residence"
@@ -113,6 +115,7 @@
       },
       "notes": {
         "type": "string",
+        "maxLength": 2000,
         "label": "Notes",
         "control": "textarea",
         "placeholder": "Front desk notes"
@@ -138,6 +141,7 @@
       "name": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Full Name",
         "control": "text",
         "placeholder": "Member name"
@@ -220,6 +224,7 @@
       "city": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "City",
         "control": "text",
         "placeholder": "City of residence"
@@ -240,6 +245,7 @@
       },
       "notes": {
         "type": "string",
+        "maxLength": 2000,
         "label": "Notes",
         "control": "textarea",
         "placeholder": "Front desk notes"

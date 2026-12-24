@@ -7,6 +7,7 @@ export const bookSchema = z.object({
   title: z
     .string()
     .min(1, 'Book Title is required')
+    .max(200, 'Book Title must be at most 200 characters')
     .meta({
       label: 'Book Title',
       control: 'text',
@@ -15,6 +16,7 @@ export const bookSchema = z.object({
   author: z
     .string()
     .min(1, 'Author is required')
+    .max(200, 'Author must be at most 200 characters')
     .meta({ label: 'Author', control: 'text', placeholder: 'Author name' } satisfies FormFieldMeta),
   genre: z
     .enum(['Fiction', 'Mystery', 'Science', 'History', 'Biography', 'Fantasy', 'Children'])
@@ -46,11 +48,14 @@ export const bookSchema = z.object({
     .max(1, 'On-time Return Rate must not exceed 1')
     .default(0),
   holdsPlaced: z.number().min(0, 'Holds Placed must be at least 0').default(0),
-  blurb: z.string().meta({
-    label: 'Blurb',
-    control: 'textarea',
-    placeholder: 'Short description',
-  } satisfies FormFieldMeta),
+  blurb: z
+    .string()
+    .max(2000, 'Blurb must be at most 2000 characters')
+    .meta({
+      label: 'Blurb',
+      control: 'textarea',
+      placeholder: 'Short description',
+    } satisfies FormFieldMeta),
 });
 
 export const bookWriteSchema = bookSchema.pick({

@@ -7,6 +7,7 @@ export const loanSchema = z.object({
   reference: z
     .string()
     .min(1, 'Reference is required')
+    .max(200, 'Reference must be at most 200 characters')
     .meta({
       label: 'Reference',
       control: 'text',
@@ -15,6 +16,7 @@ export const loanSchema = z.object({
   branch: z
     .string()
     .min(1, 'Branch is required')
+    .max(200, 'Branch must be at most 200 characters')
     .meta({
       label: 'Branch',
       control: 'text',
@@ -52,11 +54,14 @@ export const loanSchema = z.object({
       control: 'text',
       placeholder: 'YYYY-MM-DD',
     } satisfies FormFieldMeta),
-  remarks: z.string().meta({
-    label: 'Remarks',
-    control: 'textarea',
-    placeholder: 'Counter notes',
-  } satisfies FormFieldMeta),
+  remarks: z
+    .string()
+    .max(2000, 'Remarks must be at most 2000 characters')
+    .meta({
+      label: 'Remarks',
+      control: 'textarea',
+      placeholder: 'Counter notes',
+    } satisfies FormFieldMeta),
 });
 
 export const loanWriteSchema = loanSchema.pick({

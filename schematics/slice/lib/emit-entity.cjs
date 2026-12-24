@@ -26,13 +26,22 @@ const maxMessage = (f) => `${f.label} must not exceed ${f.max}`;
 const dateMessage = (f) => `${f.label} must be a date as YYYY-MM-DD`;
 /** A required date is exactly YYYY-MM-DD; an optional one may also be empty. */
 const dateRegex = (f) => (f.required ? '^\\d{4}-\\d{2}-\\d{2}$' : '^(\\d{4}-\\d{2}-\\d{2})?$');
+/**
+ * Every free-text field has a length limit, so a write cannot store a string the list endpoints must then
+ * serve to every reader. The contract carries it to the server's body validation. AppApi's 256 KiB body
+ * limit (ValidatedBody.MaxBodyBytes) is sized to hold a full record at these limits.
+ */
+const MAX_LENGTH = { string: 200, text: 2000 };
+const maxLengthMessage = (f) => `${f.label} must be at most ${MAX_LENGTH[f.type]} characters`;
 
 /** The zod method chain (without the leading `z.`) for one field's value, as source. */
 function fieldChain(f) {
   switch (f.type) {
     case 'string':
-    case 'text':
-      return f.required ? `string().min(1, ${lit(requiredMessage(f))})` : 'string()';
+    case 'text': {
+      const max = `.max(${MAX_LENGTH[f.type]}, ${lit(maxLengthMessage(f))})`;
+      return f.required ? `string().min(1, ${lit(requiredMessage(f))})${max}` : `string()${max}`;
+    }
     case 'number': {
       let chain = 'number()';
       if (f.min !== undefined) chain += `.min(${f.min}, ${lit(minMessage(f))})`;

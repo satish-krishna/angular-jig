@@ -11,6 +11,7 @@
       "reference": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Reference",
         "control": "text",
         "placeholder": "Loan reference"
@@ -18,6 +19,7 @@
       "branch": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Branch",
         "control": "text",
         "placeholder": "Pickup branch"
@@ -78,6 +80,7 @@
       },
       "remarks": {
         "type": "string",
+        "maxLength": 2000,
         "label": "Remarks",
         "control": "textarea",
         "placeholder": "Counter notes"
@@ -103,6 +106,7 @@
       "reference": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Reference",
         "control": "text",
         "placeholder": "Loan reference"
@@ -110,6 +114,7 @@
       "branch": {
         "type": "string",
         "minLength": 1,
+        "maxLength": 200,
         "label": "Branch",
         "control": "text",
         "placeholder": "Pickup branch"
@@ -163,6 +168,7 @@
       },
       "remarks": {
         "type": "string",
+        "maxLength": 2000,
         "label": "Remarks",
         "control": "textarea",
         "placeholder": "Counter notes"

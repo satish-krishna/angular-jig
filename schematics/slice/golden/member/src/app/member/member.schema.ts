@@ -7,6 +7,7 @@ export const memberSchema = z.object({
   name: z
     .string()
     .min(1, 'Full Name is required')
+    .max(200, 'Full Name must be at most 200 characters')
     .meta({
       label: 'Full Name',
       control: 'text',
@@ -48,6 +49,7 @@ export const memberSchema = z.object({
   city: z
     .string()
     .min(1, 'City is required')
+    .max(200, 'City must be at most 200 characters')
     .meta({
       label: 'City',
       control: 'text',
@@ -62,11 +64,14 @@ export const memberSchema = z.object({
     .min(1, 'Loan Limit must be at least 1')
     .max(20, 'Loan Limit must not exceed 20')
     .meta({ label: 'Loan Limit', control: 'number' } satisfies FormFieldMeta),
-  notes: z.string().meta({
-    label: 'Notes',
-    control: 'textarea',
-    placeholder: 'Front desk notes',
-  } satisfies FormFieldMeta),
+  notes: z
+    .string()
+    .max(2000, 'Notes must be at most 2000 characters')
+    .meta({
+      label: 'Notes',
+      control: 'textarea',
+      placeholder: 'Front desk notes',
+    } satisfies FormFieldMeta),
 });
 
 export const memberWriteSchema = memberSchema.pick({
