@@ -1,6 +1,6 @@
 # ADR-0001: Single-Origin `.NET 10` BFF with Backend-Only Token Isolation
 
-Status: Proposed (v2 hardened)
+Status: Accepted (v2 hardened)
 Date: 2026-12-17
 
 ## Context

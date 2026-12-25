@@ -1,6 +1,6 @@
 # ADR-0004: Unified Guest and Authenticated Sessions with Bounded Allocation; Guests Call Downstream as the BFF
 
-Status: Proposed (v2 hardened); decision 2 revised 2026-12-23
+Status: Accepted (v2 hardened); decision 2 revised 2026-12-23
 Date: 2026-12-17
 
 ## Context

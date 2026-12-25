@@ -1,6 +1,6 @@
 # ADR-0002: 100% `SameSite=Strict` `__Host-Http-` Cookies with Per-Transaction Callback Trampoline
 
-Status: Proposed (v2 hardened)
+Status: Accepted (v2 hardened)
 Date: 2026-12-17
 
 ## Context
