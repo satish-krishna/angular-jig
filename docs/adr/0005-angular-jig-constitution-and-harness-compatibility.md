@@ -1,6 +1,6 @@
 # ADR-0005: Integrating BFF Auth with `angular-jig`'s Constitution and Offline Browser Gates
 
-Status: Proposed
+Status: Accepted in part; decision 2 superseded 2026-12-23
 Date: 2026-12-17
 
 ## Context
@@ -19,7 +19,7 @@ Structure the Angular BFF client layer to satisfy both the 28-rule constitution 
 
 ### 1. Constitution-compliant Angular auth layer
 
-> **Partly superseded.** `isStandalone` and the "and local loopback `standalone`" clauses of the two guards below were removed with the standalone mode (see decision 2). Today the guards allow `authenticated` (`requireAuthenticatedGuard`) or `guest` and `authenticated` (`requireGuestOrAuthGuard`), and nothing else. The rest of this decision stands. The text below is the historical record.
+> **Partly superseded.** `isStandalone` and the "and local loopback `standalone`" clauses of the two guards below were removed with the standalone mode (see decision 2). Today the guards allow `authenticated` (`requireAuthenticatedGuard`) or `guest` and `authenticated` (`requireGuestOrAuthGuard`), and nothing else. The session service, interceptor and guards now live in `libs/bff-auth/`, not `src/app/auth/`, and `provideBffAuth` registers them. The rest of this decision stands. The text below is the historical record.
 
 - **`src/app/auth/auth-session.service.ts`** (singleton service):
   - Holds private writable signals (`#state`, `#justLoggedOut`) and exposes readonly computed signals (`kind`, `isAuthenticated`, `isGuest`, `isAnonymous`, `isStandalone`, `user`, `guestPolicy`).
@@ -50,9 +50,13 @@ When `AuthSessionService.bootstrap()` calls `GET /bff/session`:
 
 ### 3. Dedicated BFF end-to-end Playwright suite
 
+> **Partly superseded.** The separate suite exists as `bff/scripts/e2e-auth.mjs` and runs against DevIdp or Keycloak. The harness did not stay untouched: `check:boot`, `check:interaction` and `check:responsive` now start the real stack (DevIdp, `AppApi` and `BffHost`) instead of a static server. `SampleDownstreamApi` is now `AppApi` ([ADR-0006](0006-app-api-and-generated-contracts.md)). The text below is the historical record.
+
 Keep `harness/` completely read-only and add a separate BFF E2E verification suite (for example `npm run check:bff` or `bff/tests/`) that boots `BffHost` + `SampleDownstreamApi` + Keycloak (or the in-process OIDC IdP) to test real `SameSite=Strict` cookies, PKCE login, guest-to-user upgrade, and protected routes end-to-end in Chromium.
 
 ## Consequences
+
+> **Partly superseded.** With the standalone mode gone, three points below no longer hold: the harness was modified, there is no loopback detection branch, and `npm start` alone shows a signed-out app whose data calls fail. Run the whole stack with `node bff/scripts/dev-stack.mjs`. The local UI checks now need .NET 10, so they are no longer zero-setup.
 
 ### Positive
 
