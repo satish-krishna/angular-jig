@@ -1,32 +1,44 @@
 name: BFF Security & Angular Constitution CI
 
+# The checks here are required on main, so the pull request path filter is a job-level `if`, not `paths`:
+# a skipped job satisfies a required check, a skipped workflow leaves it pending forever. The `if` tests
+# for 'false', so when change detection itself fails the checks run instead of being skipped.
+
 on:
   pull_request:
     branches: [main]
   push:
     branches: [main]
+    paths-ignore: ['docs/**', 'README.md', 'CLAUDE.md', 'bff/README.md', 'bff/CLAUDE.md']
 
 permissions:
   contents: read
 
 jobs:
-  conventional-commits:
-    name: Conventional Commits
+  changes:
+    name: Detect changes (CI)
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+    outputs:
+      relevant: ${{ steps.diff.outputs.relevant }}
     steps:
-      - name: Check PR title
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      # bff/src/StrictBff.AspNetCore/README.md is deliberately not matched: it ships in the NuGet package.
+      - id: diff
+        name: Look for changed files that these checks can see
+        if: github.event_name == 'pull_request'
         run: |
-          pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?(!)?: .+'
-          if ! [[ "$PR_TITLE" =~ $pattern ]]; then
-            echo "PR title must follow Conventional Commits: $PR_TITLE"
-            exit 1
-          fi
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          echo "$files"
+          if grep -qvE '^(docs/|(bff/)?(README|CLAUDE)\.md$)' <<<"$files"; then relevant=true; else relevant=false; fi
+          echo "relevant=$relevant" | tee -a "$GITHUB_OUTPUT"
 
   bff-security-guardrails:
     name: BFF Security Guardrails & Invariant Tests (.NET 10)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +72,8 @@ jobs:
 
   angular-constitution-gates:
     name: Angular Constitution, Unit Tests & Browser Checks
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

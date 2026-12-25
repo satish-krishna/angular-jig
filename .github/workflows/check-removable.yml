@@ -3,6 +3,10 @@ name: Samples Removable
 # Deletes every sample in a scratch copy and runs the build, tests, lint, BFF tests, UI gates and the e2e there.
 # A pull request that couples infrastructure to a sample fails here, not in the first hour of someone's clone.
 
+# The checks here are required on main, so the pull request path filter is a job-level `if`, not `paths`:
+# a skipped job satisfies a required check, a skipped workflow leaves it pending forever. The `if` tests
+# for 'false', so when change detection itself fails the checks run instead of being skipped.
+
 on:
   pull_request:
     branches: [main]
@@ -12,8 +16,30 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect changes (removable)
+    runs-on: ubuntu-latest
+    outputs:
+      relevant: ${{ steps.diff.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      # The root README.md and CLAUDE.md count as relevant: check:removable fails when either names a sample.
+      - id: diff
+        name: Look for changed files that these checks can see
+        if: github.event_name == 'pull_request'
+        run: |
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          echo "$files"
+          if grep -qvE '^(docs/|bff/(README|CLAUDE)\.md$)' <<<"$files"; then relevant=true; else relevant=false; fi
+          echo "relevant=$relevant" | tee -a "$GITHUB_OUTPUT"
+
   check-removable:
     name: check:removable
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

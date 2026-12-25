@@ -1,6 +1,6 @@
 # ADR-0003: UI-Only BFF Endpoint Enforcement (`Sec-Fetch-*`, `X-CSRF`, Path Normalization) and Guard Matrix
 
-Status: Proposed (v2 hardened)
+Status: Accepted (v2 hardened)
 Date: 2026-12-17
 
 ## Context

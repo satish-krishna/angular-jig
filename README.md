@@ -30,6 +30,25 @@ You can also continue as a guest. Guests read the shared team data; only signed-
 
 The dev database is a gitignored file, `bff/src/AppApi/App_Data/app.db`. After you add an entity, `AppApi` refuses to start until you delete that file, because a database that already has tables is never altered. Development reseeds it on the next start. The message names the file and the missing tables.
 
+## The BFF
+
+The Backend-for-Frontend serves the SPA, runs every OAuth flow on the server and proxies the API, all on one HTTPS origin. The browser holds one opaque session cookie. Access, refresh and ID tokens never reach it, so a script injected into the page has no token to steal. It can still act as the user while the tab is open, which is why the BFF also sends a content security policy with a fresh nonce for every page.
+
+```mermaid
+flowchart LR
+  Browser["Angular SPA<br/>opaque cookie, no tokens"] -->|"/bff/* and /api/*"| BFF["BFF<br/>.NET 10 + YARP"]
+  BFF -->|"code + PKCE, refresh,<br/>client credentials"| IdP["Identity provider<br/>DevIdp locally"]
+  BFF <--> Store["Session store<br/>tokens encrypted at rest"]
+  BFF -->|"listed routes only,<br/>access token attached"| API["AppApi"]
+```
+
+- **Sessions live on the server.** Logout and back-channel logout take effect on the next request. Tokens are refreshed on the server, one refresh at a time per session, and an identity provider outage does not sign anyone out ([ADR-0001](docs/adr/0001-bff-single-origin-token-isolation.md)).
+- **Every cookie is `__Host-Http-`, `HttpOnly`, `Secure` and `SameSite=Strict`**, including during the sign-in redirect ([ADR-0002](docs/adr/0002-strict-cookies-and-callback-trampoline.md)).
+- **Only listed API routes are forwarded.** `Bff:ApiRoutes` names exact paths and methods; anything else under `/api/` gets a 404. Calls must also carry the browser's same-origin headers and `X-CSRF` ([ADR-0003](docs/adr/0003-ui-only-bff-access-and-exceptions.md)).
+- **Guests have real sessions.** Their API calls carry the BFF's own token, so the API never learns which guest is calling. A guest's session data moves into the new session at sign-in ([ADR-0004](docs/adr/0004-dual-lazy-eager-guest-sessions-and-upgrade.md)).
+
+The session store is in memory, so the BFF runs as a single instance today. Running more than one needs shared stores and a shared Data Protection key ring, which are not built yet. [bff/README.md](bff/README.md) covers that, the deployment settings and the checks.
+
 ## Add an entity
 
 ```bash

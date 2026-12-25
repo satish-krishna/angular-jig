@@ -4,19 +4,13 @@ name: BFF Auth E2E
 # Keycloak runs nightly and on demand: a third-party IdP catches interop bugs that a provider we
 # configure ourselves could share with the BFF and hide.
 
+# The checks here are required on main, so the pull request path filter is a job-level `if`, not `paths`:
+# a skipped job satisfies a required check, a skipped workflow leaves it pending forever. The `if` tests
+# for 'false', so when change detection itself fails the checks run instead of being skipped.
+
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'bff/src/**'
-      - 'bff/keycloak/**'
-      - 'bff/docker-compose.yml'
-      - 'bff/scripts/**'
-      - 'specs/**'
-      - 'src/app/**'
-      - 'schematics/**'
-      - 'libs/bff-auth/**'
-      - '.github/workflows/bff-auth-e2e.yml'
   push:
     branches: [main]
     paths:
@@ -37,8 +31,30 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect changes (e2e)
+    runs-on: ubuntu-latest
+    outputs:
+      relevant: ${{ steps.diff.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      # Keep this list the same as on.push.paths above.
+      - id: diff
+        name: Look for changed files that these checks can see
+        if: github.event_name == 'pull_request'
+        run: |
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          echo "$files"
+          if grep -qE '^(bff/(src|keycloak|scripts)/|bff/docker-compose\.yml$|specs/|src/app/|schematics/|libs/bff-auth/|\.github/workflows/bff-auth-e2e\.yml$)' <<<"$files"; then relevant=true; else relevant=false; fi
+          echo "relevant=$relevant" | tee -a "$GITHUB_OUTPUT"
+
   auth-e2e:
     name: OIDC PKCE & Strict Cookie E2E (${{ matrix.idp }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -94,3 +110,17 @@ jobs:
       - name: Tear down Keycloak
         if: always() && matrix.idp == 'keycloak'
         run: docker compose -f bff/docker-compose.yml down -v
+
+  # The required check. A skipped matrix job never reports its per-provider names, so main requires this one.
+  auth-e2e-result:
+    name: Auth E2E
+    runs-on: ubuntu-latest
+    needs: auth-e2e
+    if: always()
+    steps:
+      - name: Fail unless the e2e passed or was skipped as irrelevant
+        env:
+          RESULT: ${{ needs.auth-e2e.result }}
+        run: |
+          echo "auth-e2e: $RESULT"
+          [[ "$RESULT" == success || "$RESULT" == skipped ]]
