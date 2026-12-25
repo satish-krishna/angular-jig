@@ -1,0 +1,142 @@
+/* The sign-in form's layout and controls, matching the app's card, input and button primitives.
+   Every color comes from the tokens in src/styles.css, which LoginPageTheme puts in front of this file. */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-content: center;
+  grid-template-columns: minmax(0, 28rem);
+  padding: 1.5rem;
+  background: var(--background);
+  color: var(--foreground);
+  font: 0.875rem/1.45 var(--font-sans);
+}
+
+.login {
+  display: grid;
+  gap: 1.5rem;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.4);
+  background: var(--card);
+  color: var(--card-foreground);
+}
+
+.login__header {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.login__mark {
+  width: 2rem;
+  height: 2rem;
+  border-radius: calc(var(--radius) * 0.8);
+  background: var(--primary);
+}
+
+.login__title {
+  margin: 0;
+  font-size: 1.875rem;
+  line-height: 1.2;
+}
+
+.login__subtitle {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted-foreground);
+}
+
+.login__error {
+  margin: 0;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--destructive);
+  border-radius: calc(var(--radius) * 0.8);
+  background: color-mix(in oklab, var(--destructive) 10%, transparent);
+}
+
+.login__form {
+  display: grid;
+  gap: 1rem;
+}
+
+.login__field {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.login__label {
+  font-weight: 500;
+}
+
+.login__input,
+.login__submit {
+  width: 100%;
+  height: 2.25rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--input);
+  border-radius: calc(var(--radius) * 0.8);
+  font: inherit;
+  outline: none;
+}
+
+.login__input {
+  background: transparent;
+  color: inherit;
+}
+
+.login__submit {
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.login__submit:hover {
+  background: color-mix(in oklab, var(--primary) 85%, var(--foreground));
+}
+
+.login__input:focus-visible,
+.login__submit:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.login__users {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.login__users-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.login__users-list {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.login__user {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1rem;
+}
+
+.login__user-roles {
+  color: var(--muted-foreground);
+}

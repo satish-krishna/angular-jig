@@ -14,4 +14,9 @@
     <PackageReference Include="OpenIddict.EntityFrameworkCore" Version="7.10.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="LoginPage.css" LogicalName="DevIdp.LoginPage.css" />
+    <EmbeddedResource Include="..\..\..\src\styles.css" Link="app-styles.css" LogicalName="DevIdp.app-styles.css" />
+  </ItemGroup>
+
 </Project>
